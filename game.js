@@ -30,17 +30,36 @@ const POS_WEIGHTS = {
 };
 const POS_NAME = { FW: '공격수', MF: '미드필더', DF: '수비수', GK: '골키퍼' };
 
-// 가상 리그/구단 (tier 1 = 1부, 숫자가 클수록 하위 리그) — 모두 가상
+// 리그 목록. 구단의 tier 값 = 리그 id. up = 승격 대상 리그 id (없으면 최상위)
+// 국내 1~6부는 가상 리그, 해외는 실제 리그/구단명 (실존 선수는 없음)
 const LEAGUES = [
-  { tier: 1, name: '엘리트 프리미어', base: 84 },
-  { tier: 2, name: '슈퍼 디비전', base: 77 },
-  { tier: 3, name: '마스터즈 리그', base: 70 },
-  { tier: 4, name: '챌린지 리그', base: 63 },
-  { tier: 5, name: '세미프로 리그', base: 56 },
-  { tier: 6, name: '아마추어 리그', base: 50 },
+  { tier: 1, country: '국내', name: '엘리트 프리미어', base: 78, up: null },
+  { tier: 2, country: '국내', name: '슈퍼 디비전', base: 72, up: 1 },
+  { tier: 3, country: '국내', name: '마스터즈 리그', base: 66, up: 2 },
+  { tier: 4, country: '국내', name: '챌린지 리그', base: 60, up: 3 },
+  { tier: 5, country: '국내', name: '세미프로 리그', base: 54, up: 4 },
+  { tier: 6, country: '국내', name: '아마추어 리그', base: 49, up: 5 },
+  { tier: 7, country: '잉글랜드', name: '프리미어리그', base: 86, up: null, pay: 1.3 },
+  { tier: 8, country: '잉글랜드', name: '챔피언십', base: 73, up: 7 },
+  { tier: 9, country: '스페인', name: '라리가', base: 85, up: null, pay: 1.2 },
+  { tier: 10, country: '스페인', name: '라리가2', base: 70, up: 9 },
+  { tier: 11, country: '독일', name: '분데스리가', base: 83, up: null, pay: 1.1 },
+  { tier: 12, country: '독일', name: '2. 분데스리가', base: 70, up: 11 },
+  { tier: 13, country: '이탈리아', name: '세리에A', base: 83, up: null, pay: 1.1 },
+  { tier: 14, country: '이탈리아', name: '세리에B', base: 69, up: 13 },
+  { tier: 15, country: '프랑스', name: '리그1', base: 80, up: null },
+  { tier: 16, country: '프랑스', name: '리그2', base: 66, up: 15 },
+  { tier: 17, country: '네덜란드', name: '에레디비시', base: 75, up: null },
+  { tier: 18, country: '포르투갈', name: '프리메이라 리가', base: 75, up: null },
+  { tier: 19, country: '사우디', name: '사우디 프로리그', base: 74, up: null, pay: 2.5 },
+  { tier: 20, country: '미국', name: 'MLS', base: 70, up: null, pay: 1.3 },
+  { tier: 21, country: '일본', name: 'J1리그', base: 68, up: null },
 ];
-const NT = LEAGUES.length;                       // 리그 수
-const tierScore = (t) => (NT + 1 - t) / 2;       // 상위 리그일수록 큰 값 (0.5 ~ 3)
+const NT = LEAGUES.length;
+const START_TIER = 6;                                         // 국내 최하위 리그에서 시작
+const lgBase = (t) => leagueOf(t).base;
+const tierScore = (t) => clamp((lgBase(t) - 44) / 13, 0.3, 3.3);   // 리그 수준 (명성·수입 배율)
+const lgLabel = (t) => { const l = leagueOf(t); return l.country === '국내' ? l.name : `${l.country} ${l.name}`; };
 const CLUB_NAMES = [
   ['로열 크라운 FC', '엠파이어 시티', '타이탄즈 유나이티드', '피닉스 FC', '오로라 SC', '레전드 애슬레틱', '코메트 스타즈', '아틀라스 FC'],
   ['블루웨이브 FC', '레드드래곤즈', '골든이글스', '실버호크 유나이티드', '스톰라이더스', '아이언울브즈', '선라이즈 시티', '나이트폭스'],
@@ -48,6 +67,21 @@ const CLUB_NAMES = [
   ['그린밸리 FC', '하버포트 SC', '마운틴베어스', '코스탈 유나이티드', '리버사이드 FC', '썬더볼트', '크림슨로즈', '스카이라인 SC'],
   ['항구도시 FC', '기찻길 유나이티드', '시장골목 SC', '산들바람 FC', '등대 시티', '해바라기 FC', '반딧불 SC', '은하수 유나이티드'],
   ['동네축구단 FC', '청춘 유나이티드', '새싹 시티', '들판 레인저스', '바닷가 FC', '언덕 원더러스', '작은별 SC', '푸른숲 FC'],
+  ['맨체스터 시티', '아스널', '리버풀', '첼시', '맨체스터 유나이티드', '토트넘', '뉴캐슬', '애스턴 빌라'],
+  ['리즈 유나이티드', '레스터 시티', '사우샘프턴', '번리', '셰필드 유나이티드', '노리치 시티', '미들즈브러', '웨스트브롬'],
+  ['레알 마드리드', '바르셀로나', '아틀레티코 마드리드', '지로나', '아틀레틱 빌바오', '레알 소시에다드', '레알 베티스', '세비야'],
+  ['에스파뇰', '레알 사라고사', '스포르팅 히혼', '레알 오비에도', '말라가', '그라나다', '카디스', '엘체'],
+  ['바이에른 뮌헨', '레버쿠젠', '도르트문트', '라이프치히', '슈투트가르트', '프랑크푸르트', '볼프스부르크', '프라이부르크'],
+  ['함부르크', '쾰른', '샬케 04', '헤르타 베를린', '뒤셀도르프', '하노버 96', '뉘른베르크', '카이저슬라우테른'],
+  ['인테르', 'AC 밀란', '유벤투스', '나폴리', '아탈란타', 'AS 로마', '라치오', '피오렌티나'],
+  ['삼프도리아', '팔레르모', '바리', '브레시아', '스페치아', '크레모네세', '레체', '살레르니타나'],
+  ['파리 생제르맹', '마르세유', '모나코', '릴', '리옹', '니스', '랑스', '렌'],
+  ['생테티엔', '보르도', '캉', '메스', '아작시오', '바스티아', '그르노블', '아미앵'],
+  ['아약스', 'PSV', '페예노르트', 'AZ 알크마르', '트벤테', '위트레흐트', '헤이렌베인', '흐로닝언'],
+  ['벤피카', 'FC 포르투', '스포르팅 CP', '브라가', '비토리아 기마랑이스', '보아비스타', '리우 아브', '파말리캉'],
+  ['알 힐랄', '알 나스르', '알 이티하드', '알 아흘리', '알 샤밥', '알 타원', '알 에티파크', '알 파테흐'],
+  ['LA 갤럭시', '인터 마이애미', 'LAFC', '시애틀 사운더스', '애틀랜타 유나이티드', '뉴욕 레드불스', '콜럼버스 크루', '포틀랜드 팀버스'],
+  ['가와사키 프론탈레', '요코하마 F. 마리노스', '우라와 레즈', '가시마 앤틀러스', '비셀 고베', '감바 오사카', '나고야 그램퍼스', '산프레체 히로시마'],
 ];
 const OLD_TIER_MAP = { 1: 2, 2: 4, 3: 6 };      // 3부 체계 저장 데이터 변환용
 
@@ -87,7 +121,7 @@ const money = (v) => v >= 10000 ? `${(v / 10000).toFixed(1)}억` : `${Math.round
 let S = null;
 let VIEW = 'player';   // 'player' | 'club'
 let FAST = false;       // 자동 육성 중에는 렌더링/저장 생략
-let LAST_MATCH = null;  // 관전용 최근 경기 데이터
+let LAST_MATCHES = [];  // 관전용 이번 주 경기 데이터
 let RUNNING = false;    // 경기 진행(관전) 중 중복 클릭 방지
 
 function newClubs() {
@@ -126,7 +160,7 @@ function newGame(name, pos, style, roll) {
   const pr = buildProspect(roll || rollProspect(), pos, style);
   const stats = pr.stats;
   const clubs = newClubs();
-  const startClub = pick(clubs.filter((c) => c.tier === NT).slice(3));
+  const startClub = pick(clubs.filter((c) => c.tier === START_TIER).slice(3));
   S = {
     name, pos, style,
     age: START_AGE, season: 1, week: 1,
@@ -185,6 +219,8 @@ function startSeason() {
   teams.forEach((id) => (S.table[id] = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }));
   S.ss = { apps: 0, goals: 0, assists: 0, ratingSum: 0, cleanSheets: 0, motm: 0 };
   S.week = 1;
+  S.cup = cupQualified() ? { alive: true, met: [], result: null } : null;
+  if (S.cup) addLog(`🏆 ${club().name}, 이번 시즌 UEFA 챔피언스리그 출전!`, 'gold');
 }
 
 function myFixture(week = S.week) {
@@ -242,7 +278,7 @@ function doWeek(trainId) {
   if (S.retired) return;
   const t = TRAININGS.find((x) => x.id === trainId);
   const before = { ...S.stats };
-  LAST_MATCH = null;
+  LAST_MATCHES = [];
   const ovrBefore = ovr();
   const msgs = [];
 
@@ -277,6 +313,7 @@ function doWeek(trainId) {
   if (msgs.length) addLog(msgs.join(' / '));
   if (ovr() > ovrBefore) { addLog(`OVR 상승! ${ovrBefore} → ${ovr()}`, 'good'); toast(`📈 OVR ${ovrBefore} → <b>${ovr()}</b>`, 'good'); }
 
+  playCupWeek();
   playMatchWeek();
   randomEvent();
 
@@ -341,8 +378,9 @@ async function playWeeks(n) {
       if (S.retired || S.pending) break;
       if (needPlan()) { if (S.planAuto) setPlan(recommendPlan().id, true); else break; }
       doWeek(weekAction());
-      const m = LAST_MATCH;
-      if (m && (WATCH === 'all' || (WATCH === 'mine' && m.played))) await playLive(m);
+      for (const m of LAST_MATCHES.slice()) {
+        if (WATCH === 'all' || (WATCH === 'mine' && m.played)) await playLive(m);
+      }
     }
     if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
   } finally { RUNNING = false; render(); }
@@ -359,9 +397,9 @@ function autoCareer() {
       if (S.pending) {
         const peakOvr = S.peak ? S.peak.ovr : 0;
         if (S.pending.force || (S.age >= 33 && ovr() < peakOvr - 6)) { retire(); break; }
-        const offers = S.pending.offers.slice().sort((a, b) => S.clubs[a.clubId].tier - S.clubs[b.clubId].tier || b.salary - a.salary);
+        const offers = S.pending.offers.slice().sort((a, b) => lgBase(S.clubs[b.clubId].tier) - lgBase(S.clubs[a.clubId].tier) || b.salary - a.salary);
         const o = offers[0];
-        if (o && S.clubs[o.clubId].tier <= club().tier) transfer(o);
+        if (o && lgBase(S.clubs[o.clubId].tier) >= lgBase(club().tier)) transfer(o);
         else { if (S.contract <= 0) { S.salary = S.pending.renew.salary; S.contract = S.pending.renew.years; } nextSeason(); }
         continue;
       }
@@ -424,17 +462,23 @@ function selectionChance() {
 
 function playMatchWeek() {
   const fx = myFixture();
-  const myClub = club();
   // 다른 경기 시뮬레이션
   for (const [h, a] of S.fixtures[S.week - 1]) {
     if (h === S.clubId || a === S.clubId) continue;
     const [gh, ga] = simScore(S.clubs[h].str, S.clubs[a].str, true);
     record(h, gh, ga); record(a, ga, gh);
   }
-  if (!fx) { S.week++; return; }
-  const opp = S.clubs[fx.opp];
+  if (fx) {
+    const opp = S.clubs[fx.opp];
+    const r = playMyGame(opp, fx.home, `[${S.week}R]`, `시즌 ${S.season} · ${S.week}라운드`);
+    record(S.clubId, r.gf, r.ga); record(opp.id, r.ga, r.gf);
+  }
+  S.week++;
+}
 
-  // 출전 결정
+// 내 팀 경기 1개 (리그/컵 공용). 결과 {gf, ga, role, myStr}
+function playMyGame(opp, home, label, subLabel, cupInfo) {
+  const myClub = club();
   const r = Math.random();
   const p = selectionChance();
   let role = 'bench';
@@ -447,21 +491,18 @@ function playMatchWeek() {
   if (role === 'start') myStr += (myOvr - myClub.str) * 0.25 + condF;
   if (role === 'sub') myStr += (myOvr - myClub.str) * 0.08;
 
-  const [gf, ga] = simScore(myStr, opp.str, fx.home);
-  record(S.clubId, gf, ga); record(opp.id, ga, gf);
-
+  const [gf, ga] = simScore(myStr, opp.str, home);
   const res = gf > ga ? '승' : gf === ga ? '무' : '패';
-  const vs = `${fx.home ? '홈' : '원정'} vs ${opp.name}`;
-  let line = `[${S.week}R] ${vs} ${gf}:${ga} ${res}`;
+  let line = `${label} ${home ? '홈' : '원정'} vs ${opp.name} ${gf}:${ga} ${res}`;
   let cls = gf > ga ? 'good' : gf < ga ? 'bad' : '';
+  const fx = { home };
 
   if (role === 'bench') {
     line += S.injury > 0 ? ' — 부상으로 결장' : ' — 벤치 대기 (출전 못함)';
     S.morale = clamp(S.morale - (S.injury > 0 ? 0 : 3), 0, 100);
     addLog(line, cls);
-    LAST_MATCH = matchView(fx, opp, gf, ga, role, 0, 0, null, 0);
-    S.week++;
-    return;
+    LAST_MATCHES.push(matchView(fx, opp, gf, ga, role, 0, 0, null, 0, subLabel, cupInfo));
+    return { gf, ga, role, myStr };
   }
 
   // 개인 기록
@@ -484,7 +525,7 @@ function playMatchWeek() {
 
   S.ss.apps++; S.ss.goals += goals; S.ss.assists += assists; S.ss.ratingSum += rating;
   S.cond = clamp(S.cond - (role === 'start' ? 14 : 6) * (S.style === 'iron' ? 0.75 : 1), 0, 100);
-  S.reputation += Math.max(0, rating - 6.5) * tierScore(myClub.tier) * 0.6 + goals * 0.5;
+  S.reputation += (Math.max(0, rating - 6.5) * tierScore(myClub.tier) * 0.6 + goals * 0.5) * (cupInfo ? 2 : 1);
   S.morale = clamp(S.morale + (rating >= 7.5 ? 6 : rating < 6 ? -5 : 1) + (gf > ga ? 2 : gf < ga ? -2 : 0), 0, 100);
 
   // 경기 경험치
@@ -498,17 +539,99 @@ function playMatchWeek() {
   line += ` — ${detail.join(' ')}`;
   if (rating >= 8.5) { S.ss.motm++; line += ' ⭐ 경기 MVP!'; cls = 'gold'; toast('⭐ 경기 MVP!', 'gold'); }
   addLog(line, cls);
-  LAST_MATCH = matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes);
+  LAST_MATCHES.push(matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLabel, cupInfo));
 
   // 경기 중 부상
   if (Math.random() < (S.cond < 25 ? 0.08 : 0.02) * (S.style === 'iron' ? 0.5 : 1)) {
     const m = []; injure(m); addLog(m.join(''), 'bad');
   }
-  S.week++;
+  return { gf, ga, role, myStr };
+}
+
+/* ---------------- 챔피언스리그 (상위 리그 강팀만 출전) ---------------- */
+const CUP_ROUNDS = { 3: '16강', 6: '8강', 9: '4강', 12: '결승' };
+function cupQualified() {
+  const c = club();
+  const lg = leagueOf(c.tier);
+  if (lg.base < 74 || lg.country === '사우디' || lg.country === '미국' || lg.country === '일본') return false;
+  const rank = S.clubs.filter((x) => x.tier === c.tier).sort((a, b) => b.str - a.str).findIndex((x) => x.id === c.id);
+  return rank < (lg.base >= 82 ? 4 : 2);
+}
+function playCupWeek() {
+  const name = CUP_ROUNDS[S.week];
+  if (!S.cup || !S.cup.alive || !name) return;
+  const pool = S.clubs.filter((x) => x.id !== S.clubId && leagueOf(x.tier).base >= 74 && !['사우디', '미국', '일본'].includes(leagueOf(x.tier).country) && !S.cup.met.includes(x.id))
+    .sort((a, b) => b.str - a.str);
+  const strongN = { '16강': 24, '8강': 14, '4강': 9, '결승': 5 }[name];
+  const opp = pick(pool.slice(0, strongN));
+  S.cup.met.push(opp.id);
+  const label = `[🏆 챔스 ${name}]`;
+  const home = name === '결승' ? Math.random() < 0.5 : Math.random() < 0.5;
+  const r = playMyGame(opp, home, label, `UEFA 챔피언스리그 ${name}`, { name: '챔피언스리그', round: name });
+  let win = r.gf > r.ga;
+  if (r.gf === r.ga) {
+    win = Math.random() < clamp(0.5 + (r.myStr - opp.str) * 0.02, 0.2, 0.8);
+    addLog(`${label} 승부차기 ${win ? '승리! 🎯' : '패배... 😭'}`, win ? 'good' : 'bad');
+    const lm = LAST_MATCHES[LAST_MATCHES.length - 1];
+    if (lm) lm.footer += ` · 승부차기 ${win ? '승리!' : '패배'}`;
+  }
+  if (!win) { S.cup.alive = false; S.cup.result = name; addLog(`챔피언스리그 ${name} 탈락`, 'bad'); return; }
+  if (name === '결승') {
+    S.cup.alive = false; S.cup.result = '우승';
+    S.trophies.push(`시즌${S.season} (${S.age}세) 🏆 UEFA 챔피언스리그 우승 (${club().name})`);
+    S.reputation += 40; S.money += 500; S.morale = 100;
+    addLog('🏆🏆 UEFA 챔피언스리그 우승!! 유럽 정상에 올랐습니다!', 'gold');
+    toast('🏆 챔피언스리그 우승!!', 'gold');
+  } else {
+    addLog(`챔피언스리그 ${name} 통과! 다음 라운드 진출`, 'good');
+    toast(`🏆 챔스 ${name} 통과!`, 'good');
+  }
+}
+
+/* ---------------- 월드컵 (4시즌마다, 국가대표만) ---------------- */
+const WC_TEAMS = ['브라질', '아르헨티나', '프랑스', '잉글랜드', '스페인', '독일', '포르투갈', '네덜란드', '이탈리아', '벨기에', '크로아티아', '우루과이', '일본', '미국', '멕시코', '모로코', '세네갈', '스위스', '덴마크', '콜롬비아'];
+const WC_STR = { 브라질: 86, 아르헨티나: 86, 프랑스: 87, 잉글랜드: 85, 스페인: 86, 독일: 84, 포르투갈: 84, 네덜란드: 83, 이탈리아: 82, 벨기에: 81, 크로아티아: 81, 우루과이: 80, 일본: 77, 미국: 77, 멕시코: 77, 모로코: 78, 세네갈: 77, 스위스: 78, 덴마크: 79, 콜롬비아: 79 };
+function playWorldCup() {
+  const myOvr = ovr();
+  const korea = clamp(70 + (myOvr - 70) * 0.35 + rnd(-2, 2), 68, 84);
+  const lines = [];
+  let goalsTot = 0, pts = 0;
+  const opps = WC_TEAMS.slice().sort(() => Math.random() - 0.5);
+  const g = opps.slice(0, 3);
+  const play = (opp, ko) => {
+    const [a, b] = simScore(korea, WC_STR[opp], false);
+    let my = 0;
+    for (let i = 0; i < a; i++) if (Math.random() < { FW: 0.35, MF: 0.15, DF: 0.05, GK: 0 }[S.pos]) my++;
+    goalsTot += my;
+    let win = a > b;
+    let pk = '';
+    if (ko && a === b) { win = Math.random() < 0.5; pk = win ? ' (승부차기 승)' : ' (승부차기 패)'; }
+    lines.push(`대한민국 ${a}:${b} ${opp}${pk}${my ? ` — ${S.name} ⚽${my}` : ''}`);
+    return { a, b, win };
+  };
+  lines.push('<b>조별리그</b>');
+  g.forEach((o) => { const r = play(o, false); pts += r.a > r.b ? 3 : r.a === r.b ? 1 : 0; });
+  let stage = '조별리그 탈락';
+  if (pts >= 4 || (pts === 3 && Math.random() < 0.5)) {
+    stage = '16강';
+    const ko = opps.slice(3).sort((a, b) => WC_STR[a] - WC_STR[b]);
+    const steps = ['16강', '8강', '4강', '결승'];
+    for (let i = 0; i < steps.length; i++) {
+      lines.push(`<b>${steps[i]}</b>`);
+      const r = play(ko[Math.min(ko.length - 1, 3 + i * 4 + rint(0, 3))], true);
+      if (!r.win) { stage = steps[i] === '결승' ? '준우승' : `${steps[i]}`; break; }
+      stage = steps[i] === '결승' ? '우승' : steps[i + 1];
+    }
+  }
+  const title = stage === '우승' ? '🏆 월드컵 우승!!' : stage === '준우승' ? '🥈 월드컵 준우승' : stage === '조별리그 탈락' ? '조별리그 탈락' : `${stage} 진출`;
+  S.trophies.push(`시즌${S.season} (${S.age}세) 🌍 월드컵 ${stage === '조별리그 탈락' ? '출전' : stage}${goalsTot ? ` · ${goalsTot}골` : ''}`);
+  S.reputation += { '우승': 60, '준우승': 35, '4강': 20, '8강': 12, '16강': 6 }[stage] || 3;
+  addLog(`🌍 월드컵: 대한민국 ${title}${goalsTot ? ` (${S.name} ${goalsTot}골)` : ''}`, 'gold');
+  return `<h3>🌍 월드컵 — ${title}</h3><p class="small">${lines.join('<br>')}</p>`;
 }
 
 // 관전 화면용 경기 데이터 만들기
-function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes) {
+function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLabel, cupInfo) {
   const myGoals = [];
   for (let i = 0; i < gf; i++) {
     const mine = i < goals;
@@ -527,7 +650,7 @@ function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes) {
     homeMine: fx.home, awayMine: !fx.home, meTeam,
     meSlot: role === 'bench' ? -1 : { GK: 0, DF: 2, MF: 6, FW: 9 }[S.pos],
     chances, played: role !== 'bench',
-    sub: `시즌 ${S.season} · ${S.week}라운드 · ${S.name} ${roleTxt}`,
+    sub: `${subLabel} · ${S.name} ${roleTxt}`, cup: !!cupInfo,
     footer: role === 'bench' ? `${S.name}: ${roleTxt}` : `${S.name}: ${roleTxt} · 평점 <b>${rating}</b>${goals ? ` · ⚽${goals}` : ''}${assists ? ` · 🅰${assists}` : ''}`,
   };
 }
@@ -553,21 +676,25 @@ function endSeason() {
   const avg = S.ss.apps ? +(S.ss.ratingSum / S.ss.apps).toFixed(2) : 0;
   const awards = [];
 
-  if (rank === 1) { awards.push(`${lg.name} 우승`); S.reputation += 10 * tierScore(c.tier); }
+  if (rank === 1) { awards.push(`${lgLabel(c.tier)} 우승`); S.reputation += 10 * tierScore(c.tier); }
   // 득점왕/도움왕: 가상의 경쟁자 기록과 비교
   const rivalGoals = rint(8, 13);
   const rivalAssists = rint(6, 10);
-  if (S.ss.goals > rivalGoals) awards.push(`${lg.name} 득점왕 (${S.ss.goals}골)`);
-  if (S.ss.assists > rivalAssists) awards.push(`${lg.name} 도움왕 (${S.ss.assists}도움)`);
-  if (S.ss.apps >= 8 && avg >= 7.6) awards.push(`${lg.name} 시즌 MVP`);
-  if (S.age <= 21 && S.ss.apps >= 7 && avg >= 7.0) awards.push(`${lg.name} 영플레이어상`);
-  if (ovr() >= 82 && avg >= 7.0 && S.ss.apps >= 7) awards.push('국가대표 발탁');
-  awards.forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
+  if (S.ss.goals > rivalGoals) awards.push(`${lgLabel(c.tier)} 득점왕 (${S.ss.goals}골)`);
+  if (S.ss.assists > rivalAssists) awards.push(`${lgLabel(c.tier)} 도움왕 (${S.ss.assists}도움)`);
+  if (S.ss.apps >= 8 && avg >= 7.6) awards.push(`${lgLabel(c.tier)} 시즌 MVP`);
+  if (S.age <= 21 && S.ss.apps >= 7 && avg >= 7.0) awards.push(`${lgLabel(c.tier)} 영플레이어상`);
+  const national = ovr() >= 76 && S.ss.apps >= 5 && avg >= 6.6;
+  if (national) awards.push('국가대표 발탁');
+  if (S.cup && S.cup.result) awards.push(`UEFA 챔피언스리그 ${S.cup.result === '우승' ? '우승 🏆' : `${S.cup.result} 진출`}`);
+  if (ovr() >= 84 && avg >= 7.3 && lgBase(c.tier) >= 82 && (rank === 1 || (S.cup && S.cup.result === '우승'))) awards.push('🥇 발롱도르 수상!');
+  awards.filter((a) => !a.startsWith('UEFA 챔피언스리그 우승')).forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
+  const wc = national && S.season % 4 === 0 ? playWorldCup() : '';
   S.reputation += awards.length * 5;
 
   if (!S.peak || ovr() >= S.peak.ovr) S.peak = { ovr: ovr(), stats: { ...S.stats }, age: S.age };
   S.career.push({
-    season: S.season, age: S.age, club: c.name, tier: c.tier, rank,
+    season: S.season, age: S.age, club: c.name, tier: c.tier, league: lgLabel(c.tier), rank,
     apps: S.ss.apps, goals: S.ss.goals, assists: S.ss.assists, avg, ovr: ovr(),
   });
 
@@ -592,11 +719,12 @@ function endSeason() {
   S.clubs.forEach((x) => (x.str = Math.round(clamp(x.str + rnd(-1.5, 1.5), leagueOf(x.tier).base - 8, leagueOf(x.tier).base + 8))));
 
   const summary = `
-    <p><b>${c.name}</b> (${lg.name}) 최종 <b>${rank}위</b></p>
+    <p><b>${c.name}</b> (${lgLabel(c.tier)}) 최종 <b>${rank}위</b></p>
     <p>출전 ${S.ss.apps}경기 · ${S.ss.goals}골 · ${S.ss.assists}도움 · 평균평점 ${avg || '-'}</p>
     ${movers.length ? `<p>${movers.join('<br>')}</p>` : ''}
     ${inv ? `<p>${inv}</p>` : ''}
     ${awards.length ? `<p class="gold">🏆 ${awards.join('<br>🏆 ')}</p>` : ''}
+    ${wc}
     <p class="muted">나이 ${S.age}세 · OVR ${ovr()} · 남은 계약 ${Math.max(S.contract, 0)}년</p>`;
 
   S.season++;
@@ -621,28 +749,28 @@ function promoteRelegate(myRank, myTable, movers) {
     else order = S.clubs.filter((x) => x.tier === tier).map((x) => ({ id: x.id, v: x.str + rnd(-6, 6) })).sort((a, b) => b.v - a.v).map((x) => x.id);
     result[tier] = { top: order[0], bottom: order[order.length - 1] };
   });
-  // 하위 리그 1위 ↔ 상위 리그 8위
-  LEAGUES.slice(1).forEach(({ tier: lo }) => {
-    const hi = lo - 1;
+  // 하위 리그 1위 ↔ 상위 리그 8위 (같은 나라 안에서)
+  LEAGUES.filter((l) => l.up).forEach(({ tier: lo, up: hi }) => {
     const up = S.clubs[result[lo].top], down = S.clubs[result[hi].bottom];
     up.tier = hi; down.tier = lo;
     up.str += 4; down.str -= 4;
-    if (up.id === S.clubId) movers.push(`🎉 ${up.name} ${leagueOf(hi).name} 승격!`);
-    if (down.id === S.clubId) movers.push(`😢 ${down.name} ${leagueOf(lo).name} 강등...`);
+    if (up.id === S.clubId) movers.push(`🎉 ${up.name} ${lgLabel(hi)} 승격!`);
+    if (down.id === S.clubId) movers.push(`😢 ${down.name} ${lgLabel(lo)} 강등...`);
   });
 }
 
 function makeOffers() {
   const myOvr = ovr();
-  const cands = S.clubs.filter((c) => c.id !== S.clubId && myOvr + S.reputation / 25 >= c.str - 6);
-  const shuffled = cands.sort(() => Math.random() - 0.5).sort((a, b) => a.tier - b.tier).slice(0, 6);
+  const cands = S.clubs.filter((c) => c.id !== S.clubId && myOvr + Math.min(S.reputation / 40, 6) >= c.str - 6);
+  const shuffled = cands.map((c) => ({ c, v: lgBase(c.tier) + rnd(-5, 5) })).sort((a, b) => b.v - a.v).map((x) => x.c).slice(0, 6);
   const n = S.contract <= 0 ? 3 : (Math.random() < 0.5 ? rint(0, 2) : 0);
   const offers = shuffled.slice(0, n).map((c) => offerFrom(c));
   return offers;
 }
 
 function offerFrom(c) {
-  const tierMult = Math.pow(1.6, NT - c.tier);
+  const lg = leagueOf(c.tier);
+  const tierMult = Math.pow(1.6, (lg.base - 49) / 6) * (lg.pay || 1);
   const base = Math.max(800, (ovr() - 45) * 120) * tierMult * (1 + S.reputation / 300);
   return { clubId: c.id, salary: Math.round(base * rnd(0.85, 1.2) / 10) * 10, years: rint(2, 4) };
 }
@@ -655,7 +783,7 @@ function showSeasonEnd(summary, offers) {
   offers.forEach((o) => {
     const c = S.clubs[o.clubId];
     actions.push({
-      html: `<b>${c.name}</b> <small>(${leagueOf(c.tier).name} · 전력 ${c.str})</small><br>연봉 ${money(o.salary)}원 · ${o.years}년 계약`,
+      html: `<b>${c.name}</b> <small>(${lgLabel(c.tier)} · 전력 ${c.str})</small><br>연봉 ${money(o.salary)}원 · ${o.years}년 계약`,
       cls: 'offer',
       fn: () => { transfer(o); },
     });
@@ -673,8 +801,10 @@ function showSeasonEnd(summary, offers) {
 function transfer(o) {
   const c = S.clubs[o.clubId];
   const from = club().name;
+  const abroad = leagueOf(c.tier).country !== '국내' && leagueOf(club().tier).country === '국내';
   S.clubId = c.id; S.salary = o.salary; S.contract = o.years;
-  addLog(`✈ ${from} → ${c.name} 이적! 연봉 ${money(o.salary)}원, ${o.years}년 계약`, 'gold');
+  if (abroad) toast(`✈ 해외 진출! ${c.name}`, 'gold');
+  addLog(`✈ ${from} → ${c.name} (${lgLabel(c.tier)}) ${abroad ? '해외 진출!' : '이적!'} 연봉 ${money(o.salary)}원, ${o.years}년 계약`, 'gold');
   S.reputation += 3;
   nextSeason();
 }
@@ -756,9 +886,10 @@ function load() {
 // 예전 3부 리그 저장 데이터를 6부 체계로 변환 (현재 시즌은 새로 시작)
 function migrateLeagues() {
   const fresh = newClubs();
+  const wasOld3 = S.clubs.length === 24;
   S.clubs.forEach((old) => {
     const n = fresh.find((c) => c.name === old.name);
-    if (n) { n.tier = OLD_TIER_MAP[old.tier]; n.str = old.str; }
+    if (n) { n.tier = wasOld3 ? OLD_TIER_MAP[old.tier] : old.tier; n.str = old.str; }
   });
   const mine = fresh.find((c) => c.name === club().name);
   S.clubs = fresh;
@@ -766,7 +897,7 @@ function migrateLeagues() {
   S.pending = null;
   startSeason();
   S.planHalf = null;
-  addLog('🌍 리그 개편! 6부 리그 체계로 확장되어 이번 시즌을 새로 시작합니다.', 'gold');
+  addLog('🌍 리그 개편! 해외 리그가 추가되어 이번 시즌을 새로 시작합니다.', 'gold');
 }
 
 function addLog(text, cls = '') {
@@ -798,7 +929,7 @@ function render() {
 
   $('#p-info').innerHTML = [
     ['소속', `${c.name}`],
-    ['리그', `${leagueOf(c.tier).name} (전력 ${c.str})`],
+    ['리그', `${lgLabel(c.tier)} (전력 ${c.str})`],
     ['연봉 / 계약', `${money(S.salary)}원 / ${Math.max(S.contract, 0)}년`],
     ['보유 자금', `${money(S.money)}원`],
     ['투자 / 훈련소', `${money(S.invest || 0)}원 / ${S.facility || 0}단계`],
@@ -814,7 +945,7 @@ function render() {
   }).join('');
 
   // 주차 헤더
-  $('#w-season').textContent = `시즌 ${S.pending ? S.season - 1 : S.season} · ${leagueOf(c.tier).name}`;
+  $('#w-season').textContent = `시즌 ${S.pending ? S.season - 1 : S.season} · ${lgLabel(c.tier)}`;
   $('#w-title').textContent = S.retired ? '은퇴한 선수입니다' : S.pending ? '시즌 종료' : `${S.week}주차 / ${WEEKS_PER_SEASON}`;
   const fx = !S.retired && myFixture();
   $('#w-next').innerHTML = fx ? `다음 경기: <b>${fx.home ? '홈' : '원정'} vs ${S.clubs[fx.opp].name}</b> (전력 ${S.clubs[fx.opp].str})` : '-';
@@ -864,7 +995,7 @@ function renderTable() {
     <td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf - t.ga}</td><td><b>${t.pts}</b></td></tr>`).join('');
   const avg = S.ss.apps ? (S.ss.ratingSum / S.ss.apps).toFixed(2) : '-';
   $('#tab-table').innerHTML = `
-    <h3>${leagueOf(club().tier).name} 순위 <small class="muted">(1위 승격/우승 · 8위 강등)</small></h3>
+    <h3>${lgLabel(club().tier)} 순위 <small class="muted">(1위 승격/우승 · 8위 강등)</small></h3>
     <table><thead><tr><th>#</th><th class="l">구단</th><th>경기</th><th>승</th><th>무</th><th>패</th><th>득실</th><th>승점</th></tr></thead><tbody>${rows}</tbody></table>
     <p class="muted small">이번 시즌 내 기록: ${S.ss.apps}경기 · ${S.ss.goals}골 · ${S.ss.assists}도움 · 평균평점 ${avg}${S.pos === 'GK' || S.pos === 'DF' ? ` · 무실점 ${S.ss.cleanSheets}` : ''}</p>`;
 }
@@ -884,7 +1015,7 @@ function renderShop() {
 }
 
 function renderCareer() {
-  const rows = S.career.map((s) => `<tr><td>${s.season}</td><td>${s.age}</td><td class="l">${s.club}</td><td>${s.tier}부 ${s.rank}위</td><td>${s.apps}</td><td>${s.goals}</td><td>${s.assists}</td><td>${s.avg || '-'}</td><td>${s.ovr}</td></tr>`).join('');
+  const rows = S.career.map((s) => `<tr><td>${s.season}</td><td>${s.age}</td><td class="l">${s.club}</td><td>${s.league || `${s.tier}부`} ${s.rank}위</td><td>${s.apps}</td><td>${s.goals}</td><td>${s.assists}</td><td>${s.avg || '-'}</td><td>${s.ovr}</td></tr>`).join('');
   $('#tab-career').innerHTML = `
     <h3>시즌별 기록</h3>
     ${S.career.length ? `<table><thead><tr><th>시즌</th><th>나이</th><th class="l">구단</th><th>순위</th><th>경기</th><th>골</th><th>도움</th><th>평점</th><th>OVR</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">아직 완료된 시즌이 없습니다.</p>'}
