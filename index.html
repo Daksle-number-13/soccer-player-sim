@@ -36,6 +36,9 @@
         <button data-style="hard" class="pos">노력형<br><small>훈련 효율↑</small></button>
         <button data-style="iron" class="pos">철강왕<br><small>부상·피로↓</small></button>
       </div>
+      <label>스카우팅 리포트 <small class="muted">(잠재력·기본 능력치는 무작위)</small></label>
+      <div id="prospect" class="prospect"></div>
+      <button id="btn-reroll" class="ghost full">🎲 다시 뽑기</button>
       <button id="btn-start" class="primary big">커리어 시작</button>
     </div>
   </section>
@@ -67,9 +70,15 @@
         </div>
 
         <div class="card">
-          <h3>이번 주 활동 선택</h3>
+          <h3 id="plan-title">훈련 계획</h3>
+          <div id="plan-rec" class="rec"></div>
           <div class="train-grid" id="train-grid"></div>
-          <div class="muted small" id="train-hint">활동을 고르면 한 주가 진행되고 리그 경기가 열립니다.</div>
+          <label class="chk"><input type="checkbox" id="chk-autoplan" /> 매 반기 추천 계획 자동 적용</label>
+          <div class="run-row">
+            <button id="btn-week" class="primary">▶ 1주 진행</button>
+            <button id="btn-half" class="primary">⏩ 반기 끝까지</button>
+          </div>
+          <div class="muted small" id="train-hint"></div>
         </div>
 
         <div class="tabs">

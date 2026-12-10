@@ -116,3 +116,21 @@ tr.me td { color: var(--gold); font-weight: 700; }
 .score { font-size: 2rem; text-align: center; font-weight: 800; margin: 8px 0; }
 
 .foot { text-align: center; padding: 20px; }
+
+/* 스카우팅 리포트 */
+.prospect { background: #0d1611; border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.prospect .grade { font-size: 1.6rem; font-weight: 800; }
+.prospect .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.prospect ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 14px; font-size: .88rem; }
+.prospect li { display: flex; justify-content: space-between; }
+.prospect li.sp b { color: var(--gold); }
+.g-S { color: #ff7ad9; } .g-A { color: var(--gold); } .g-B { color: var(--green); } .g-C { color: var(--blue); } .g-D { color: var(--muted); }
+.ghost.full { width: 100%; margin-top: 8px; padding: 10px; }
+
+/* 훈련 계획 */
+.rec { background: #10261a; border: 1px dashed var(--green); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: .9rem; }
+.train.selected { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; opacity: 1; }
+.train .badge { display: inline-block; font-size: .7rem; background: var(--green); color: #062010; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
+.chk { display: flex; align-items: center; gap: 6px; font-size: .88rem; margin: 6px 0 10px; color: var(--muted); }
+.run-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.run-row button { flex: 1; }

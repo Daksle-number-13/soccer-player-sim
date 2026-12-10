@@ -8,6 +8,8 @@ const SAVE_KEY = 'soccer-player-sim-v1';
 const WEEKS_PER_SEASON = 14;          // 8팀 더블 라운드로빈
 const START_AGE = 17;
 const FORCE_RETIRE_AGE = 38;
+const HALF = 7;                       // 반기 = 7주
+const RESERVE = 200;                  // 자동 지출 시 남겨둘 최소 자금(만원)
 
 const STATS = [
   { key: 'spd', name: '속도' },
@@ -48,8 +50,9 @@ const TRAININGS = [
   { id: 'def', name: '수비 전술', desc: '수비 ↑', stat: ['def'], fat: 12 },
   { id: 'phy', name: '웨이트 트레이닝', desc: '피지컬 ↑', stat: ['phy'], fat: 16 },
   { id: 'gk',  name: '골키퍼 훈련', desc: '골키핑 ↑', stat: ['gk'], fat: 12 },
+  { id: 'balance', name: '밸런스 훈련', desc: '주요 능력치 3종 순환', stat: 'cycle', fat: 12 },
   { id: 'hard', name: '고강도 종합훈련', desc: '주요 능력치 전체 ↑ / 피로↑↑ 부상위험', stat: 'key', fat: 30, mult: 0.75 },
-  { id: 'rest', name: '휴식', desc: '컨디션 크게 회복, 사기 ↑', rest: true },
+  { id: 'rest', name: '휴식', desc: '컨디션 크게 회복, 사기 ↑', rest: true, hidden: true },
 ];
 
 const SHOP = [
@@ -60,6 +63,7 @@ const SHOP = [
   { id: 'spa', name: '재활 센터 이용', price: 150, desc: '컨디션 +40, 부상 1주 단축' },
   { id: 'pr', name: '언론 인터뷰 진행', price: 100, desc: '사기 +15, 명성 +3' },
 ];
+const facilityPrice = (lv) => 1500 * Math.pow(2, lv);   // 개인 훈련소 업그레이드 (최대 5단계)
 
 /* ---------------- 유틸 ---------------- */
 const $ = (s) => document.querySelector(s);
@@ -83,21 +87,40 @@ function newClubs() {
   return clubs;
 }
 
-function newGame(name, pos, style) {
+/* ---------------- 유망주 생성 (무작위) ---------------- */
+function rollProspect() {
+  const off = {};
+  STATS.forEach((s) => (off[s.key] = rint(-9, 9)));
+  const special = pick(STATS.filter((s) => s.key !== 'gk')).key;   // 특기 능력치
+  off[special] += 9;
+  let pot = 58 + rnd(0, 16) + rnd(0, 16);
+  if (Math.random() < 0.06) pot += rint(4, 8);                     // 초특급 유망주
+  return { off, special, potRoll: Math.round(pot) };
+}
+function buildProspect(roll, pos, style) {
   const base = { spd: 40, sho: 40, pas: 40, dri: 40, def: 40, phy: 40, gk: 20 };
   const w = POS_WEIGHTS[pos];
   const stats = {};
-  for (const s of STATS) {
-    stats[s.key] = Math.round(base[s.key] + w[s.key] * 30 + rnd(-4, 4));
-  }
-  if (pos === 'GK') { stats.gk = rint(50, 56); stats.sho = rint(20, 28); }
+  for (const s of STATS) stats[s.key] = clamp(Math.round(base[s.key] + w[s.key] * 30 + roll.off[s.key]), 15, 75);
+  if (pos === 'GK') { stats.gk = clamp(52 + roll.off.gk, 38, 72); stats.sho = clamp(24 + Math.round(roll.off.sho / 2), 12, 40); }
+  else stats.gk = clamp(18 + Math.round(roll.off.gk / 2), 8, 30);
+  const potential = clamp(roll.potRoll + { talent: 5, hard: -1, iron: -2 }[style], 55, 99);
+  return { stats, potential, special: roll.special };
+}
+function potGrade(p) { return p >= 92 ? 'S' : p >= 86 ? 'A' : p >= 79 ? 'B' : p >= 72 ? 'C' : 'D'; }
+
+function newGame(name, pos, style, roll) {
+  const pr = buildProspect(roll || rollProspect(), pos, style);
+  const stats = pr.stats;
   const clubs = newClubs();
   const startClub = pick(clubs.filter((c) => c.tier === 3).slice(3));
   S = {
     name, pos, style,
     age: START_AGE, season: 1, week: 1,
     stats,
-    potential: style === 'talent' ? rint(86, 94) : style === 'hard' ? rint(78, 86) : rint(76, 84),
+    potential: pr.potential, special: pr.special,
+    plan: null, planHalf: null, planAuto: false, autoSpend: true,
+    facility: 0, invest: 0, campHalf: null,
     cond: 90, morale: 60, injury: 0,
     money: 100, salary: 1200, contract: 2,
     reputation: 0,
@@ -186,6 +209,7 @@ function trainMult() {
   if (S.style === 'hard') m *= 1.25;
   if (S.items.boots) m *= 1.1;
   if (S.items.coach) m *= 1.2;
+  m *= 1 + 0.08 * (S.facility || 0);
   m *= 0.7 + S.morale / 200;          // 사기 영향 (0.7 ~ 1.2)
   return m;
 }
@@ -217,7 +241,7 @@ function doWeek(trainId) {
     msgs.push('충분히 휴식했습니다. 컨디션 회복!');
   } else {
     const condF = S.cond < 30 ? 0.5 : 1;
-    const targets = t.stat === 'key' ? keyStats() : t.stat;
+    const targets = t.stat === 'key' ? keyStats() : t.stat === 'cycle' ? [keyStats()[S.week % 3]] : t.stat;
     const mult = (t.mult || 1) * trainMult() * condF;
     targets.forEach((k) => growStat(k, rnd(0.9, 1.7) * mult));
     let fat = t.fat;
@@ -236,7 +260,7 @@ function doWeek(trainId) {
   }).filter(Boolean);
   if (gains.length) msgs.push(`${t.name}: ${gains.join(', ')}`);
 
-  addLog(msgs.join(' / '));
+  if (msgs.length) addLog(msgs.join(' / '));
   if (ovr() > ovrBefore) addLog(`OVR 상승! ${ovrBefore} → ${ovr()}`, 'good');
 
   playMatchWeek();
@@ -244,12 +268,85 @@ function doWeek(trainId) {
 
   // 주급 지급
   S.money += S.salary / 52;
+  if (S.autoSpend) autoSpend();
   S.cond = clamp(S.cond + 8, 0, 100);   // 기본 자연 회복
   if (S.injury > 0) S.injury--;
 
   if (S.week > WEEKS_PER_SEASON) endSeason();
   save();
   render();
+}
+
+/* ---------------- 반기 훈련 계획 ---------------- */
+function halfKey() { return `${S.season}-${S.week <= HALF ? 1 : 2}`; }
+function needPlan() { return !S.retired && !S.pending && S.planHalf !== halfKey(); }
+function planList() {
+  return TRAININGS.filter((t) => !t.hidden && !(t.id === 'gk' && S.pos !== 'GK') && !(S.pos === 'GK' && t.id === 'sho'));
+}
+function recommendPlan() {
+  const ks = keyStats();
+  const vals = ks.map((k) => S.stats[k]);
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const low = ks.reduce((a, b) => (S.stats[a] <= S.stats[b] ? a : b));
+  const name = (k) => STATS.find((s) => s.key === k).name;
+  if (S.stats[low] < avg - 5) return { id: low, reason: `주요 능력치 중 ${name(low)}(${Math.floor(S.stats[low])})이(가) 가장 약합니다. 약점 보완이 OVR 상승에 가장 효율적입니다.` };
+  if (S.age <= 23 && (S.style === 'iron' || S.items.nutri)) return { id: 'hard', reason: '어리고 회복력이 좋아 고강도 훈련으로 빠르게 성장할 시기입니다.' };
+  if (S.age >= 30) return { id: 'phy', reason: '30대부터 피지컬·속도가 떨어집니다. 피지컬 유지 훈련을 추천합니다.' };
+  return { id: 'balance', reason: '주요 능력치가 고르게 성장 중입니다. 밸런스 훈련으로 골고루 올리세요.' };
+}
+function setPlan(id, auto) {
+  S.plan = id; S.planHalf = halfKey();
+  const t = TRAININGS.find((x) => x.id === id);
+  addLog(`📋 ${S.week <= HALF ? '상반기' : '하반기'} 훈련 계획: ${t.name}${auto ? ' (자동 추천)' : ''}`);
+  save(); render();
+}
+function weekAction() {
+  if (S.injury > 0) return 'rest';
+  const t = TRAININGS.find((x) => x.id === S.plan);
+  if (S.cond < 35 || (t.id === 'hard' && S.cond < 55)) return 'rest';   // 컨디션 관리: 자동 휴식
+  return S.plan;
+}
+function runWeeks(n) {
+  for (let i = 0; i < n; i++) {
+    if (S.retired || S.pending) break;
+    if (needPlan()) {
+      if (S.planAuto) setPlan(recommendPlan().id, true); else break;
+    }
+    doWeek(weekAction());
+  }
+  if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
+  render();
+}
+
+/* ---------------- 자동 지출 (아이템·훈련소·투자) ---------------- */
+function autoSpend() {
+  const spend = (price, label) => { S.money -= price; addLog(`🤖 자동 지출: ${label} (-${money(price)}원)`); };
+  for (const id of ['boots', 'nutri', 'coach']) {
+    const it = SHOP.find((x) => x.id === id);
+    if (!S.items[id] && S.money - it.price >= RESERVE) { S.items[id] = true; spend(it.price, it.name); return; }
+  }
+  if ((S.facility || 0) < 5 && S.money - facilityPrice(S.facility) >= RESERVE) {
+    spend(facilityPrice(S.facility), `개인 훈련소 ${S.facility + 1}단계`); S.facility++; return;
+  }
+  if ((S.injury > 0 || S.cond < 30) && S.money >= 150 + RESERVE) {
+    spend(150, '재활 센터'); S.cond = clamp(S.cond + 40, 0, 100); S.injury = Math.max(0, S.injury - 1); return;
+  }
+  if (S.campHalf !== halfKey() && S.money >= 3000 && S.cond >= 60) {
+    spend(600, '해외 전지훈련'); S.campHalf = halfKey();
+    keyStats().forEach((k) => growStat(k, 2 / 0.9)); S.cond = clamp(S.cond - 20, 0, 100); return;
+  }
+  const keep = (S.facility || 0) < 5 ? facilityPrice(S.facility) + RESERVE : 3000;   // 다음 훈련소 업그레이드 자금은 남겨둠
+  if (S.money > keep + 2000) {
+    const v = Math.round((S.money - keep) * 0.5);
+    S.money -= v; S.invest += v; addLog(`🤖 자동 투자: ${money(v)}원 펀드 입금 (총 ${money(S.invest)}원)`);
+  }
+}
+function investReturn() {
+  if (!S.invest) return null;
+  const r = rnd(-0.12, 0.25);
+  const d = Math.round(S.invest * r);
+  S.invest += d;
+  return `💹 투자 수익률 ${(r * 100).toFixed(1)}% (${d < 0 ? '-' : '+'}${money(Math.abs(d))}원) · 투자 잔액 ${money(S.invest)}원`;
 }
 
 function injure(msgs) {
@@ -390,6 +487,9 @@ function endSeason() {
     apps: S.ss.apps, goals: S.ss.goals, assists: S.ss.assists, avg, ovr: ovr(),
   });
 
+  const inv = investReturn();
+  if (inv) addLog(inv, 'gold');
+
   // 승강
   const movers = [];
   promoteRelegate(rank, table, movers);
@@ -411,6 +511,7 @@ function endSeason() {
     <p><b>${c.name}</b> (${lg.name}) 최종 <b>${rank}위</b></p>
     <p>출전 ${S.ss.apps}경기 · ${S.ss.goals}골 · ${S.ss.assists}도움 · 평균평점 ${avg || '-'}</p>
     ${movers.length ? `<p>${movers.join('<br>')}</p>` : ''}
+    ${inv ? `<p>${inv}</p>` : ''}
     ${awards.length ? `<p class="gold">🏆 ${awards.join('<br>🏆 ')}</p>` : ''}
     <p class="muted">나이 ${S.age}세 · OVR ${ovr()} · 남은 계약 ${Math.max(S.contract, 0)}년</p>`;
 
@@ -498,6 +599,7 @@ function nextSeason() {
   hideModal();
   startSeason();
   addLog(`===== 시즌 ${S.season} 개막 (${S.age}세, ${club().name}) =====`, 'gold');
+  if (S.planAuto) setPlan(recommendPlan().id, true);
   save(); render();
 }
 
@@ -515,7 +617,7 @@ function retire() {
     <div class="score">${grade}</div>
     <p>${S.career.length}시즌 · ${tot.apps}경기 · ${tot.goals}골 · ${tot.assists}도움</p>
     <p>최고 OVR ${peak} · 명성 ${Math.round(S.reputation)} · 수상 ${S.trophies.length}회</p>
-    <p>모은 재산 ${money(S.money)}원</p>`, [
+    <p>모은 재산 ${money(S.money + (S.invest || 0))}원 (투자 포함)</p>`, [
     { label: '새 선수로 다시 시작', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
     { label: '기록 보기', fn: hideModal, cls: 'ghost' },
   ]);
@@ -523,6 +625,14 @@ function retire() {
 
 /* ---------------- 상점 ---------------- */
 function buy(id) {
+  if (id === 'facility') {
+    const pr = facilityPrice(S.facility);
+    if (S.facility >= 5 || S.money < pr) return;
+    S.money -= pr; S.facility++; addLog(`🏟 개인 훈련소 ${S.facility}단계 업그레이드 (-${money(pr)}원)`);
+    save(); render(); return;
+  }
+  if (id === 'invest') { const v = Math.min(1000, Math.floor(S.money)); if (v <= 0) return; S.money -= v; S.invest += v; addLog(`💹 ${money(v)}원 투자`); save(); render(); return; }
+  if (id === 'withdraw') { if (!S.invest) return; S.money += S.invest; addLog(`💹 투자금 ${money(S.invest)}원 회수`); S.invest = 0; save(); render(); return; }
   const it = SHOP.find((x) => x.id === id);
   if (S.money < it.price || (it.once && S.items[id])) return;
   S.money -= it.price;
@@ -537,7 +647,12 @@ function buy(id) {
 /* ---------------- 저장 ---------------- */
 function save() { if (S) localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.stats) { S = d; return true; } } catch (e) { /* ignore */ }
+  try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.stats) {
+    S = d;
+    const def = { facility: 0, invest: 0, autoSpend: true, planAuto: false, plan: null, planHalf: null, campHalf: null };
+    for (const k in def) if (S[k] === undefined) S[k] = def[k];
+    return true;
+  } } catch (e) { /* ignore */ }
   return false;
 }
 function addLog(text, cls = '') {
@@ -567,6 +682,7 @@ function render() {
     ['리그', `${leagueOf(c.tier).name} (전력 ${c.str})`],
     ['연봉 / 계약', `${money(S.salary)}원 / ${Math.max(S.contract, 0)}년`],
     ['보유 자금', `${money(S.money)}원`],
+    ['투자 / 훈련소', `${money(S.invest || 0)}원 / ${S.facility || 0}단계`],
     ['명성', Math.round(S.reputation)],
     ['상태', S.injury > 0 ? `🚑 부상 (${S.injury}주)` : S.retired ? '은퇴' : '정상'],
     ['선발 가능성', S.retired ? '-' : `${Math.round(selectionChance() * 100)}%`],
@@ -584,14 +700,26 @@ function render() {
   const fx = !S.retired && myFixture();
   $('#w-next').innerHTML = fx ? `다음 경기: <b>${fx.home ? '홈' : '원정'} vs ${S.clubs[fx.opp].name}</b> (전력 ${S.clubs[fx.opp].str})` : '-';
 
-  // 훈련 버튼
-  $('#train-grid').innerHTML = TRAININGS
-    .filter((t) => !(t.id === 'gk' && S.pos !== 'GK') && !(S.pos === 'GK' && t.id === 'sho'))
-    .map((t) => {
-      const dis = S.retired || (S.injury > 0 && !t.rest);
-      return `<button class="train" data-train="${t.id}" ${dis ? 'disabled' : ''}><b>${t.name}</b><small>${t.desc}${t.fat ? ` · 피로 ${t.fat}` : ''}</small></button>`;
-    }).join('') + (S.injury > 0 && !S.retired ? '' : '');
-  $('#train-hint').textContent = S.injury > 0 ? '부상 중에는 휴식(재활)만 가능합니다.' : '활동을 고르면 한 주가 진행되고 리그 경기가 열립니다. 컨디션이 30 미만이면 훈련 효율이 떨어지고 부상 위험이 커집니다.';
+  // 훈련 계획
+  const need = needPlan();
+  const rec = S.retired ? null : recommendPlan();
+  const half = S.week <= HALF ? '상반기' : '하반기';
+  $('#plan-title').textContent = S.retired ? '훈련 계획' : need ? `${half} 훈련 계획을 고르세요` : `${half} 훈련 계획 (${half === '상반기' ? '1~7' : '8~14'}주)`;
+  $('#plan-rec').innerHTML = rec ? `💡 추천: <b>${TRAININGS.find((t) => t.id === rec.id).name}</b> — ${rec.reason}` : '';
+  $('#plan-rec').classList.toggle('hidden', !rec);
+  $('#train-grid').innerHTML = planList().map((t) => {
+    const sel = !need && S.plan === t.id;
+    const dis = S.retired || !need;
+    return `<button class="train ${sel ? 'selected' : ''}" data-train="${t.id}" ${dis && !sel ? 'disabled' : ''}><b>${t.name}${rec && rec.id === t.id ? '<span class="badge">추천</span>' : ''}</b><small>${t.desc} · 피로 ${t.fat}</small></button>`;
+  }).join('');
+  $('#chk-autoplan').checked = !!S.planAuto;
+  const left = S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1;
+  $('#btn-week').disabled = S.retired || !!S.pending || (need && !S.planAuto);
+  $('#btn-half').disabled = $('#btn-week').disabled;
+  $('#btn-half').textContent = `⏩ ${half} 끝까지 (${Math.max(left, 0)}주)`;
+  $('#train-hint').textContent = S.retired ? '' : need
+    ? '반기마다 훈련 계획을 한 번 정합니다. 추천 계획을 고르거나 원하는 훈련을 고르세요.'
+    : `컨디션이 낮으면 자동으로 휴식하고, 부상 중에는 재활합니다. 지금 컨디션 ${Math.round(S.cond)}.`;
 
   // 로그
   $('#log').innerHTML = S.log.map((l) => `<li class="${l.cls}"><span class="wk">${l.t}</span>${l.text}</li>`).join('');
@@ -620,7 +748,13 @@ function renderTable() {
 }
 
 function renderShop() {
-  $('#tab-shop').innerHTML = `<h3>상점 <small class="muted">보유 ${money(S.money)}원</small></h3><div class="shop-grid">${SHOP.map((it) => {
+  const fl = S.facility || 0;
+  const extra = `
+    <div class="item"><b>🏟 개인 훈련소 (${fl}/5단계)</b><p>단계당 훈련 효율 +8% (영구)</p><button class="primary" data-buy="facility" ${S.retired || fl >= 5 || S.money < facilityPrice(fl) ? 'disabled' : ''}>${fl >= 5 ? '최고 단계' : `${money(facilityPrice(fl))}원`}</button></div>
+    <div class="item"><b>💹 투자 펀드</b><p>잔액 ${money(S.invest || 0)}원 · 시즌 종료마다 -12% ~ +25% 수익</p><button class="primary" data-buy="invest" ${S.retired || S.money < 1 ? 'disabled' : ''}>1,000만원 투자</button> <button class="ghost" data-buy="withdraw" ${!S.invest ? 'disabled' : ''}>전액 회수</button></div>`;
+  $('#tab-shop').innerHTML = `<h3>상점 <small class="muted">보유 ${money(S.money)}원</small></h3>
+    <label class="chk"><input type="checkbox" id="chk-autospend" ${S.autoSpend ? 'checked' : ''} /> 🤖 자동 지출 켜기 — 돈이 모이면 아이템 → 훈련소 → 재활/전지훈련 → 투자 순으로 알아서 사용 (최소 ${money(RESERVE)}원은 남김)</label>
+    <div class="shop-grid">${extra}${SHOP.map((it) => {
     const owned = it.once && S.items[it.id];
     const dis = S.retired || owned || S.money < it.price;
     return `<div class="item"><b>${it.name}</b><p>${it.desc}</p><button class="primary" data-buy="${it.id}" ${dis ? 'disabled' : ''}>${owned ? '보유 중' : `${money(it.price)}원`}</button></div>`;
@@ -666,14 +800,41 @@ function bindSelect(gridSel, attr, setter) {
 bindSelect('#pos-grid', 'pos', (v) => (selPos = v));
 bindSelect('#style-grid', 'style', (v) => (selStyle = v));
 
+let curRoll = rollProspect();
+let rerolls = 3;
+function renderProspect() {
+  const pr = buildProspect(curRoll, selPos, selStyle);
+  const g = potGrade(pr.potential);
+  $('#prospect').innerHTML = `
+    <div class="row"><span>잠재력 <span class="grade g-${g}">${g}</span> <small class="muted">(${pr.potential})</small></span>
+    <span>시작 OVR <b>${ovr(pr.stats, selPos)}</b></span></div>
+    <ul>${STATS.map((s) => `<li class="${s.key === pr.special ? 'sp' : ''}"><span>${s.name}${s.key === pr.special ? ' ★' : ''}</span><b>${pr.stats[s.key]}</b></li>`).join('')}</ul>`;
+  $('#btn-reroll').textContent = `🎲 다시 뽑기 (남은 ${rerolls}회)`;
+  $('#btn-reroll').disabled = rerolls <= 0;
+}
+$('#btn-reroll').addEventListener('click', () => { if (rerolls > 0) { rerolls--; curRoll = rollProspect(); renderProspect(); } });
+$('#pos-grid').addEventListener('click', () => setTimeout(renderProspect));
+$('#style-grid').addEventListener('click', () => setTimeout(renderProspect));
+renderProspect();
+
 $('#btn-start').addEventListener('click', () => {
   const name = $('#in-name').value.trim() || '무명 유망주';
-  newGame(name, selPos, selStyle);
+  newGame(name, selPos, selStyle, curRoll);
   render();
 });
 $('#train-grid').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-train]');
-  if (b && !b.disabled) doWeek(b.dataset.train);
+  if (b && !b.disabled && needPlan()) setPlan(b.dataset.train, false);
+});
+$('#chk-autoplan').addEventListener('change', (e) => {
+  S.planAuto = e.target.checked;
+  if (S.planAuto && needPlan()) setPlan(recommendPlan().id, true);
+  save(); render();
+});
+$('#btn-week').addEventListener('click', () => runWeeks(1));
+$('#btn-half').addEventListener('click', () => runWeeks(S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1));
+$('#tab-shop').addEventListener('change', (e) => {
+  if (e.target.id === 'chk-autospend') { S.autoSpend = e.target.checked; addLog(`🤖 자동 지출 ${S.autoSpend ? '켜짐' : '꺼짐'}`); save(); render(); }
 });
 $('#tab-shop').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-buy]');
