@@ -230,6 +230,7 @@ function startSeason() {
     addLog(`🆕 구단이 새 경쟁자 ${S.rival.name}(OVR ${S.rival.ovr})을(를) 영입했습니다. 주전 경쟁 시작!`, 'bad');
   }
   if (S.cup) addLog(`🏆 ${club().name}, 이번 시즌 UEFA 챔피언스리그 출전!`, 'gold');
+  makeMissions();
 }
 
 function myFixture(week = S.week) {
@@ -344,7 +345,7 @@ function doWeek(trainId) {
   weeklyRival();
   if (hasT('mental') && S.morale < moraleBefore) S.morale += (moraleBefore - S.morale) / 2;
 
-  checkSkills(); checkAchGeneral();
+  checkSkills(); checkAchGeneral(); checkMissionsLive();
   if (S.week > WEEKS_PER_SEASON && !DEFER_END) endSeason();
   save();
   render();
@@ -413,6 +414,7 @@ async function playWeeks(n) {
   if (RUNNING) return;
   RUNNING = true; LIVE.skipAll = false;
   const summary = [];
+  const before = { ...S.stats }, ovr0 = ovr();
   try {
     for (let i = 0; i < n; i++) {
       if (S.retired || S.pending) break;
@@ -420,7 +422,7 @@ async function playWeeks(n) {
       INTERACTIVE = true; DEFER_END = true;
       try { doWeek(weekAction()); } finally { INTERACTIVE = false; DEFER_END = false; }
       for (const m of LAST_MATCHES.slice()) {
-        if (WATCH !== 'off' && n > 1) await quickCard(m, i + 1, n);          // 반기 진행: 경기별 결과 카드
+        if (n > 1) await quickCard(m, i + 1, n);   // 반기 진행: 관전 설정과 무관하게 경기마다 결과 카드          // 반기 진행: 경기별 결과 카드
         else if (WATCH === 'all' || (WATCH === 'mine' && m.played)) await playLive(m);
         if (m.moment && !m.moment.done) applyMoment(m, null);   // 관전 안 한 경기는 자동 선택
         afterMatch(m);
@@ -432,7 +434,7 @@ async function playWeeks(n) {
     }
     if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
   } finally { RUNNING = false; render(); }
-  if (n > 1 && summary.length && !S.pending) halfSummary(summary);
+  if (n > 1 && summary.length && !S.pending) halfSummary(summary, growthReport(before, ovr0));
 }
 function summaryLine(m) {
   const c = m.ctx;
@@ -775,6 +777,7 @@ function endSeason() {
   if (ovr() >= 84 && avg >= 7.3 && lgBase(c.tier) >= 82 && (rank === 1 || (S.cup && S.cup.result === '우승'))) awards.push('🥇 발롱도르 수상!');
   awards.filter((a) => !a.startsWith('UEFA 챔피언스리그 우승')).forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
   const wc = national && S.season % 4 === 0 ? playWorldCup() : '';
+  const mis = finishMissions();
   awards.filter((a) => !a.startsWith('UEFA') || /우승|결승|4강/.test(a)).forEach((a) => news(a.includes('발롱도르') ? `🥇 ${S.name}, 발롱도르 수상! 세계 최고의 선수 등극` : a.includes('국가대표') ? `${S.name}, 생애 첫 태극마크` : a.includes('득점왕') ? `${S.name}, ${a}` : a.includes('MVP') ? `${S.name}, ${a} 선정` : a.includes('UEFA') && a.includes('우승') ? `${club().name} 유럽 정상! ${S.name} 챔스 우승` : / 우승$/.test(a) ? `${c.name}, ${a}! ${S.name} ${S.ss.goals ? `시즌 ${S.ss.goals}골 ${S.ss.assists}도움` : '평균 평점 ' + avg + ' 맹활약'}` : `${S.name} — ${a}`));
   S.reputation += awards.length * 5;
 
@@ -814,6 +817,7 @@ function endSeason() {
     ${inv ? `<p>${inv}</p>` : ''}
     ${awards.length ? `<p class="gold">🏆 ${awards.join('<br>🏆 ')}</p>` : ''}
     ${wc}
+    ${mis}
     <p class="muted">나이 ${S.age}세 · OVR ${ovr()} · 남은 계약 ${Math.max(S.contract, 0)}년</p>`;
 
   S.season++;
@@ -938,7 +942,8 @@ function retire() {
     <p>${S.career.length}시즌 · ${tot.apps}경기 · ${tot.goals}골 · ${tot.assists}도움</p>
     <p>최고 OVR ${peak} · 명성 ${Math.round(S.reputation)} · 수상 ${S.trophies.length}회</p>
     <p>모은 재산 ${money(S.money + (S.invest || 0))}원 (투자 포함)</p>
-    <p class="gold">🏟 구단 운영 자금으로 ${money(S.fundGiven || 0)}원 기부</p>`, [
+    <p class="gold">🏟 구단 운영 자금으로 ${money(S.fundGiven || 0)}원 기부</p>
+    <h3>📜 커리어 타임라인</h3>${careerTimeline()}`, [
     { label: `🏟 구단 운영으로 (${S.name} 선수 영입 완료)`, fn: () => { hideModal(); showView('club'); } },
     { label: '새 선수로 다시 시작', cls: 'ghost', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
     { label: '기록 보기', fn: hideModal, cls: 'ghost' },
@@ -981,6 +986,7 @@ function load() {
     if (!S.skills) S.skills = [];
     if (!S.ach) S.ach = {};
     if (!S.news) S.news = [];
+    if (!S.retired && S.missionSeason !== S.season) makeMissions();
     return true;
   } } catch (e) { /* ignore */ }
   return false;
@@ -1021,6 +1027,7 @@ function render() {
   const c = club();
   const o = ovr();
   $('#p-card').innerHTML = renderCard();
+  renderMissions();
   const tk = $('#ticker');
   if (S.news && S.news[0]) { tk.classList.remove('hidden'); tk.innerHTML = `<b>📰 ${S.news[0].paper}</b><span>${S.news[0].text}</span>`; } else tk.classList.add('hidden');
   $('#p-name').textContent = S.name;

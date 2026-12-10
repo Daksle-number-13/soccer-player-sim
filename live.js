@@ -673,7 +673,7 @@ function quickCard(m, idx, total) {
       if (closed) return;
       const myScore = m.meTeam === 'home' ? hs - as : as - hs;
       $('#qk-foot').innerHTML = `<div class="qk-res ${myScore > 0 ? 'win' : myScore < 0 ? 'lose' : 'draw'}">${myScore > 0 ? '승리' : myScore < 0 ? '패배' : '무승부'}</div>${m.footer ? `<div>${m.footer}</div>` : ''}`;
-      timer = setTimeout(close, 1700 / LIVE.speed);
+      timer = setTimeout(close, 2200 / LIVE.speed);
     };
     const step = (i) => {
       if (closed) return;
@@ -713,13 +713,14 @@ function quickCard(m, idx, total) {
 function confettiMini() { if (navigator.vibrate) navigator.vibrate([60, 30, 90]); }
 
 // 반기 요약
-function halfSummary(list) {
+function halfSummary(list, extra = '') {
   if (!list.length) return;
   let w = 0, d = 0, l = 0, g = 0, a = 0, rs = 0, n = 0;
   list.forEach((x) => { if (x.res > 0) w++; else if (x.res < 0) l++; else d++; g += x.g; a += x.a; if (x.r) { rs += x.r; n++; } });
   showModal('📊 반기 결과 요약', `
     <div class="score">${w}승 ${d}무 ${l}패</div>
     <p>내 기록: ${n}경기 출전 · ⚽ ${g}골 · 🅰 ${a}도움 · 평균 평점 ${n ? (rs / n).toFixed(2) : '-'}</p>
+    ${extra}
     <ul class="log">${list.map((x) => `<li class="${x.res > 0 ? 'good' : x.res < 0 ? 'bad' : ''}">${x.line}</li>`).join('')}</ul>`,
   [{ label: '확인', fn: hideModal }]);
 }
