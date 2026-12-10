@@ -134,3 +134,13 @@ tr.me td { color: var(--gold); font-weight: 700; }
 .chk { display: flex; align-items: center; gap: 6px; font-size: .88rem; margin: 6px 0 10px; color: var(--muted); }
 .run-row { display: flex; gap: 8px; margin-bottom: 8px; }
 .run-row button { flex: 1; }
+
+/* 구단 운영 */
+.xi { list-style: none; padding: 0; margin: 0; text-align: left; font-size: .88rem; }
+.xi li { display: grid; grid-template-columns: 36px 1fr 30px; gap: 6px; align-items: center; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+.xi .tag { font-size: .72rem; font-weight: 700; background: #0d1611; border: 1px solid var(--line); border-radius: 6px; text-align: center; padding: 1px 0; }
+.xi li.warn b { color: var(--gold); }
+.xi li.empty { color: var(--muted); }
+.xi li b { text-align: right; }
+tr.out td { opacity: .45; }
+.profile .primary { margin-top: 4px; }

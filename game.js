@@ -76,6 +76,8 @@ const money = (v) => v >= 10000 ? `${(v / 10000).toFixed(1)}억` : `${Math.round
 
 /* ---------------- 상태 ---------------- */
 let S = null;
+let VIEW = 'player';   // 'player' | 'club'
+let FAST = false;       // 자동 육성 중에는 렌더링/저장 생략
 
 function newClubs() {
   const clubs = [];
@@ -318,6 +320,31 @@ function runWeeks(n) {
   render();
 }
 
+/* ---------------- 자동 육성 (은퇴까지 한 번에) ---------------- */
+function autoCareer() {
+  FAST = true;
+  S.planAuto = true; S.autoSpend = true;
+  if (S.pending) hideModal();
+  let guard = 0;
+  try {
+    while (!S.retired && guard++ < 3000) {
+      if (S.pending) {
+        const peakOvr = S.peak ? S.peak.ovr : 0;
+        if (S.pending.force || (S.age >= 33 && ovr() < peakOvr - 6)) { retire(); break; }
+        const offers = S.pending.offers.slice().sort((a, b) => S.clubs[a.clubId].tier - S.clubs[b.clubId].tier || b.salary - a.salary);
+        const o = offers[0];
+        if (o && S.clubs[o.clubId].tier <= club().tier) transfer(o);
+        else { if (S.contract <= 0) { S.salary = S.pending.renew.salary; S.contract = S.pending.renew.years; } nextSeason(); }
+        continue;
+      }
+      runWeeks(HALF);
+    }
+  } finally { FAST = false; }
+  hideModal();
+  save();
+  retire();   // 결산 화면 표시 (이미 은퇴 처리됨 → 명예의 전당 중복 등록 없음)
+}
+
 /* ---------------- 자동 지출 (아이템·훈련소·투자) ---------------- */
 function autoSpend() {
   const spend = (price, label) => { S.money -= price; addLog(`🤖 자동 지출: ${label} (-${money(price)}원)`); };
@@ -482,6 +509,7 @@ function endSeason() {
   awards.forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
   S.reputation += awards.length * 5;
 
+  if (!S.peak || ovr() >= S.peak.ovr) S.peak = { ovr: ovr(), stats: { ...S.stats }, age: S.age };
   S.career.push({
     season: S.season, age: S.age, club: c.name, tier: c.tier, rank,
     apps: S.ss.apps, goals: S.ss.goals, assists: S.ss.assists, avg, ovr: ovr(),
@@ -604,6 +632,7 @@ function nextSeason() {
 }
 
 function retire() {
+  const already = S.retired;
   S.retired = true;
   S.pending = null;
   hideModal();
@@ -611,14 +640,25 @@ function retire() {
   const peak = Math.max(...S.career.map((s) => s.ovr), ovr());
   const score = peak + S.trophies.length * 2 + S.reputation / 10;
   const grade = score >= 125 ? '🌟 전설 (Legend)' : score >= 105 ? '🏅 월드클래스' : score >= 90 ? '👍 리그 스타' : score >= 75 ? '⚽ 성실한 프로' : '🌱 언더독';
-  addLog(`${S.name} 선수 현역 은퇴. 등급: ${grade}`, 'gold');
+  if (!already) addLog(`${S.name} 선수 현역 은퇴. 등급: ${grade}`, 'gold');
+  if (!S.legendAdded && typeof addLegend === 'function') {
+    const pk = S.peak && S.peak.ovr >= ovr() ? S.peak : { ovr: ovr(), stats: { ...S.stats }, age: S.age };
+    addLegend({
+      id: `${Date.now()}-${rint(1000, 9999)}`, name: S.name, pos: S.pos, style: S.style,
+      ovr: pk.ovr, stats: pk.stats, peakAge: pk.age, grade: grade.split(' ').slice(1).join(' ').replace(/[()]/g, ''),
+      apps: tot.apps, goals: tot.goals, assists: tot.assists, trophies: S.trophies.length, seasons: S.career.length,
+    });
+    S.legendAdded = true;
+  }
+  if (FAST) { save(); return; }
   save(); render();
   showModal('은퇴 – 커리어 결산', `
     <div class="score">${grade}</div>
     <p>${S.career.length}시즌 · ${tot.apps}경기 · ${tot.goals}골 · ${tot.assists}도움</p>
     <p>최고 OVR ${peak} · 명성 ${Math.round(S.reputation)} · 수상 ${S.trophies.length}회</p>
     <p>모은 재산 ${money(S.money + (S.invest || 0))}원 (투자 포함)</p>`, [
-    { label: '새 선수로 다시 시작', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
+    { label: `🏟 구단 운영으로 (${S.name} 선수 영입 완료)`, fn: () => { hideModal(); showView('club'); } },
+    { label: '새 선수로 다시 시작', cls: 'ghost', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
     { label: '기록 보기', fn: hideModal, cls: 'ghost' },
   ]);
 }
@@ -645,7 +685,7 @@ function buy(id) {
 }
 
 /* ---------------- 저장 ---------------- */
-function save() { if (S) localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
+function save() { if (S && !FAST) localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
 function load() {
   try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.stats) {
     S = d;
@@ -662,6 +702,11 @@ function addLog(text, cls = '') {
 
 /* ---------------- 렌더링 ---------------- */
 function render() {
+  if (FAST) return;
+  $('#screen-club').classList.toggle('hidden', VIEW !== 'club');
+  $('#btn-view').textContent = VIEW === 'club' ? '⚽ 선수 육성' : '🏟 구단 운영';
+  $('#btn-reset').classList.toggle('hidden', VIEW === 'club');
+  if (VIEW === 'club') { $('#screen-create').classList.add('hidden'); $('#screen-game').classList.add('hidden'); renderClub(); return; }
   if (!S) { $('#screen-create').classList.remove('hidden'); $('#screen-game').classList.add('hidden'); return; }
   $('#screen-create').classList.add('hidden');
   $('#screen-game').classList.remove('hidden');
@@ -716,6 +761,7 @@ function render() {
   const left = S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1;
   $('#btn-week').disabled = S.retired || !!S.pending || (need && !S.planAuto);
   $('#btn-half').disabled = $('#btn-week').disabled;
+  $('#btn-auto').disabled = S.retired;
   $('#btn-half').textContent = `⏩ ${half} 끝까지 (${Math.max(left, 0)}주)`;
   $('#train-hint').textContent = S.retired ? '' : need
     ? '반기마다 훈련 계획을 한 번 정합니다. 추천 계획을 고르거나 원하는 훈련을 고르세요.'
@@ -832,6 +878,17 @@ $('#chk-autoplan').addEventListener('change', (e) => {
   save(); render();
 });
 $('#btn-week').addEventListener('click', () => runWeeks(1));
+$('#btn-auto').addEventListener('click', () => {
+  showModal('⚡ 자동 육성', '<p>추천 훈련 계획·자동 지출·이적(상위 리그 우선)을 알아서 고르며 은퇴할 때까지 한 번에 진행합니다. 은퇴하면 구단 선수단에 자동 등록됩니다.</p>', [
+    { label: '은퇴까지 자동 진행', fn: () => { hideModal(); autoCareer(); } },
+    { label: '취소', cls: 'ghost', fn: hideModal },
+  ]);
+});
+$('#btn-start-auto').addEventListener('click', () => {
+  const name = $('#in-name').value.trim() || '무명 유망주';
+  newGame(name, selPos, selStyle, curRoll);
+  autoCareer();
+});
 $('#btn-half').addEventListener('click', () => runWeeks(S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1));
 $('#tab-shop').addEventListener('change', (e) => {
   if (e.target.id === 'chk-autospend') { S.autoSpend = e.target.checked; addLog(`🤖 자동 지출 ${S.autoSpend ? '켜짐' : '꺼짐'}`); save(); render(); }
