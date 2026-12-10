@@ -14,7 +14,7 @@ const EMPTY_SLOT = 25;        // 빈 자리 능력치
 const OUT_OF_POS = 12;        // 포지션 외 출전 페널티
 const MAX_ROSTER = 23;
 const clubFacPrice = (lv) => 800 * (lv + 1);
-const PRIZE = { 1: 3000, 2: 1200, 3: 500 };   // 시즌 상금 기준 (만원)
+const prizeOf = (tier) => Math.round(300 * Math.pow(1.6, NT - tier));   // 시즌 상금 기준 (만원)
 
 let R = [];     // 명예의 전당 (내가 키운 선수)
 let C = null;   // 구단 상태
@@ -22,6 +22,23 @@ let C = null;   // 구단 상태
 function loadClub() {
   try { R = JSON.parse(localStorage.getItem(ROSTER_KEY)) || []; } catch (e) { R = []; }
   try { C = JSON.parse(localStorage.getItem(CLUB_KEY)); } catch (e) { C = null; }
+  if (C && C.clubs.length < NT * 8) migrateClubLeagues();
+}
+// 예전 3부 리그 구단 데이터를 6부 체계로 변환
+function migrateClubLeagues() {
+  const fresh = newClubs();
+  C.clubs.forEach((old) => {
+    if (old.me) return;
+    const n = fresh.find((c) => c.name === old.name);
+    if (n) { n.tier = OLD_TIER_MAP[old.tier]; n.str = old.str; }
+  });
+  const meOld = C.clubs[C.myId];
+  const me = fresh[fresh.length - 1];
+  me.name = C.name; me.me = true; me.tier = OLD_TIER_MAP[meOld.tier];
+  C.clubs = fresh; C.myId = me.id;
+  startClubSeason();
+  clubLog('🌍 리그 개편! 6부 리그 체계로 확장되어 이번 시즌을 새로 시작합니다.', 'gold');
+  saveClub();
 }
 function saveClub() {
   localStorage.setItem(ROSTER_KEY, JSON.stringify(R));
@@ -38,11 +55,11 @@ function addLegend(p) {
 /* ---------------- 구단 생성 / 시즌 ---------------- */
 function newClubState(name) {
   const clubs = newClubs();
-  const me = clubs.find((c) => c.tier === 3 && c.id === 23);
+  const me = clubs[clubs.length - 1];   // 최하위 리그 마지막 구단 자리에서 창단
   me.name = name; me.me = true;
   C = { name, myId: me.id, clubs, season: 1, round: 1, money: 500, facility: 0, fixtures: null, table: null, ps: {}, log: [], history: [], trophies: [] };
   startClubSeason();
-  clubLog(`🏟 ${name} 창단! ${leagueOf(3).name}에서 출발합니다.`, 'gold');
+  clubLog(`🏟 ${name} 창단! ${leagueOf(NT).name}에서 출발합니다.`, 'gold');
   saveClub();
 }
 function myClubObj() { return C.clubs[C.myId]; }
@@ -134,23 +151,52 @@ function playClubRound() {
     // 득점자 / 도움
     const players = xi.slots.filter((s) => s.p);
     const scorers = [];
+    const myGoals = [];
     for (let i = 0; i < gf; i++) {
       const sc = weightedPick(players, (s) => ({ FW: 5, MF: 2, DF: 0.6, GK: 0 }[s.pos]) * (s.p.stats.sho || 40));
       if (!sc) continue;
       const as = weightedPick(players.filter((s) => s !== sc), (s) => ({ FW: 1.5, MF: 3, DF: 1, GK: 0.2 }[s.pos]) * (s.p.stats.pas || 40));
       stat(sc.p.id).g++;
       sc.p.clubGoals = (sc.p.clubGoals || 0) + 1;
-      if (as && Math.random() < 0.75) stat(as.p.id).a++;
+      const hasAs = as && Math.random() < 0.75;
+      if (hasAs) stat(as.p.id).a++;
       scorers.push(sc.p.name);
+      myGoals.push({ scorer: sc.p.name, mine: true, assist: hasAs ? as.p.name : null, assistMine: hasAs });
     }
     players.forEach((s) => stat(s.p.id).apps++);
     const res = gf > ga ? '승' : gf === ga ? '무' : '패';
     const sc = scorers.length ? ` ⚽ ${Object.entries(scorers.reduce((m, n) => ((m[n] = (m[n] || 0) + 1), m), {})).map(([n, c]) => (c > 1 ? `${n}(${c})` : n)).join(', ')}` : '';
     clubLog(`[${C.round}R] ${home ? '홈' : '원정'} vs ${opp.name} ${gf}:${ga} ${res}${sc}`, gf > ga ? 'good' : gf < ga ? 'bad' : '');
     C.money += gf > ga ? 60 : gf === ga ? 25 : 10;   // 경기 수입
+    const oppGoals = Array.from({ length: ga }, () => ({ scorer: randName(), assist: Math.random() < 0.6 ? randName() : null }));
+    const chance = players.filter((s) => s.pos !== 'GK');
+    CLUB_LAST = {
+      homeName: home ? C.name : opp.name, awayName: home ? opp.name : C.name,
+      homeGoals: home ? myGoals : oppGoals, awayGoals: home ? oppGoals : myGoals,
+      homeMine: home, awayMine: !home, meTeam: home ? 'home' : 'away', meSlot: -1,
+      chances: chance.length ? Array.from({ length: rint(1, 3) }, () => ({ team: home ? 'home' : 'away', name: pick(chance).p.name, mine: true })) : [],
+      sub: `구단 시즌 ${C.season} · ${C.round}라운드 · 팀 전력 ${myStr} vs ${opp.str}`,
+      footer: `${C.name} ${gf > ga ? '승리! 🎉' : gf === ga ? '무승부' : '패배'}`,
+    };
   }
   C.round++;
   if (C.round > WEEKS_PER_SEASON) endClubSeason();
+}
+let CLUB_LAST = null;
+let CLUB_RUNNING = false;
+async function playClubRounds(n) {
+  if (CLUB_RUNNING) return;
+  CLUB_RUNNING = true; LIVE.skipAll = false;
+  try {
+    const season = C.season;
+    for (let i = 0; i < n && C.season === season; i++) {
+      CLUB_LAST = null;
+      playClubRound();
+      saveClub();
+      render();
+      if (CLUB_LAST && WATCH !== 'off') await playLive(CLUB_LAST);
+    }
+  } finally { CLUB_RUNNING = false; saveClub(); render(); }
 }
 function stat(id) { return (C.ps[id] = C.ps[id] || { g: 0, a: 0, apps: 0 }); }
 
@@ -159,7 +205,7 @@ function endClubSeason() {
   const rank = table.findIndex((t) => t.id === C.myId) + 1;
   const me = myClubObj();
   const lg = leagueOf(me.tier);
-  const prize = Math.round(PRIZE[me.tier] * (1 + (8 - rank) * 0.15));
+  const prize = Math.round(prizeOf(me.tier) * (1 + (8 - rank) * 0.15));
   C.money += prize;
   const top = Object.entries(C.ps).sort((a, b) => b[1].g - a[1].g)[0];
   const topP = top && R.find((p) => p.id === top[0]);
@@ -168,12 +214,13 @@ function endClubSeason() {
 
   // 승강: 각 리그 1위 승격 / 8위 강등 (다른 리그는 전력 기반)
   const result = {};
-  [1, 2, 3].forEach((tier) => {
+  LEAGUES.forEach(({ tier }) => {
     const order = tier === me.tier ? table.map((t) => t.id)
       : C.clubs.filter((x) => x.tier === tier).map((x) => ({ id: x.id, v: x.str + rnd(-6, 6) })).sort((a, b) => b.v - a.v).map((x) => x.id);
     result[tier] = { top: order[0], bottom: order[order.length - 1] };
   });
-  [[2, 1], [3, 2]].forEach(([lo, hi]) => {
+  LEAGUES.slice(1).forEach(({ tier: lo }) => {
+    const hi = lo - 1;
     const up = C.clubs[result[lo].top], down = C.clubs[result[hi].bottom];
     up.tier = hi; down.tier = lo;
     if (!up.me) up.str += 4;
@@ -249,15 +296,22 @@ function renderClub() {
       <p class="muted small">빈 자리는 능력치 ${EMPTY_SLOT}로 계산됩니다. 선수를 더 키워 채우세요.</p>
     </aside>
     <main class="main">
+      <div class="mini"><b>${C.name}</b> <span>전력 <b class="gold-t">${str}</b></span> <span>${leagueOf(me.tier).name}</span> <span>💰${money(C.money)}</span></div>
       <div class="card week-head">
         <div><div class="muted">시즌 ${C.season} · ${leagueOf(me.tier).name}</div><h2>${C.round}라운드 / ${WEEKS_PER_SEASON}</h2></div>
         <div class="next-match">${opp ? `다음 경기: <b>${fx[0] === C.myId ? '홈' : '원정'} vs ${opp.name}</b> (전력 ${opp.str})` : '-'}</div>
       </div>
       <div class="card">
-        <div class="run-row">
+        <div class="run-row sticky">
           <button class="primary" data-club="round">▶ 다음 경기</button>
           <button class="primary" data-club="season">⏩ 시즌 끝까지</button>
         </div>
+        <label class="chk">📺 경기 관전
+          <select id="club-watch">
+            <option value="mine" ${WATCH !== 'off' ? 'selected' : ''}>켜기</option>
+            <option value="off" ${WATCH === 'off' ? 'selected' : ''}>끄기</option>
+          </select>
+        </label>
         <div class="muted small">경기는 베스트 11의 능력치로 자동 진행됩니다. 리그 1위 승격 · 8위 강등.</div>
       </div>
       <div class="tabs">
@@ -275,8 +329,8 @@ let clubTab = 'log';
 function clubTabBody(t) {
   if (clubTab === 'log') return C.log.length ? `<ul class="log">${C.log.map((l) => `<li class="${l.cls}"><span class="wk">${l.t}</span>${l.text}</li>`).join('')}</ul>` : '<p class="muted">아직 경기가 없습니다.</p>';
   if (clubTab === 'table') {
-    return `<table><thead><tr><th>#</th><th class="l">구단</th><th>경기</th><th>승</th><th>무</th><th>패</th><th>득실</th><th>승점</th><th>전력</th></tr></thead><tbody>${t.map((r, i) => `
-      <tr class="${r.id === C.myId ? 'me' : ''}"><td>${i + 1}</td><td class="l">${C.clubs[r.id].name}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf - r.ga}</td><td><b>${r.pts}</b></td><td>${r.id === C.myId ? teamStrength() : C.clubs[r.id].str}</td></tr>`).join('')}</tbody></table>`;
+    return `<div class="tscroll"><table><thead><tr><th>#</th><th class="l">구단</th><th>경기</th><th>승</th><th>무</th><th>패</th><th>득실</th><th>승점</th><th>전력</th></tr></thead><tbody>${t.map((r, i) => `
+      <tr class="${r.id === C.myId ? 'me' : ''}"><td>${i + 1}</td><td class="l">${C.clubs[r.id].name}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf - r.ga}</td><td><b>${r.pts}</b></td><td>${r.id === C.myId ? teamStrength() : C.clubs[r.id].str}</td></tr>`).join('')}</tbody></table></div>`;
   }
   if (clubTab === 'roster') {
     const rows = R.slice().sort((a, b) => b.ovr - a.ovr).map((p) => {
@@ -302,10 +356,9 @@ $('#screen-club').addEventListener('click', (e) => {
   if (b.id === 'btn-club-create') {
     newClubState($('#in-club').value.trim() || '마이 유나이티드');
   } else if (b.dataset.club === 'round') {
-    playClubRound();
+    playClubRounds(1); return;
   } else if (b.dataset.club === 'season') {
-    const s = C.season;
-    while (C.season === s) playClubRound();
+    playClubRounds(WEEKS_PER_SEASON); return;
   } else if (b.dataset.club === 'facility') {
     const pr = clubFacPrice(C.facility);
     if (C.money < pr) return;
@@ -321,4 +374,11 @@ $('#screen-club').addEventListener('click', (e) => {
   saveClub();
   render();
 });
+$('#screen-club').addEventListener('change', (e) => { if (e.target.id === 'club-watch') setWatch(e.target.value); });
 $('#btn-view').addEventListener('click', () => showView(VIEW === 'club' ? 'player' : 'club'));
+
+/* ---------------- 초기화 (모든 스크립트 로드 후) ---------------- */
+load();
+render();
+// 시즌 종료 모달이 떠 있는 상태에서 새로고침한 경우 복구
+if (S && S.pending) showPending();

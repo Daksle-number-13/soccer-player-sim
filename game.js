@@ -30,17 +30,26 @@ const POS_WEIGHTS = {
 };
 const POS_NAME = { FW: '공격수', MF: '미드필더', DF: '수비수', GK: '골키퍼' };
 
-// 가상 리그/구단 (tier 1 = 1부)
+// 가상 리그/구단 (tier 1 = 1부, 숫자가 클수록 하위 리그) — 모두 가상
 const LEAGUES = [
-  { tier: 1, name: '슈퍼 디비전', base: 78 },
-  { tier: 2, name: '챌린지 리그', base: 66 },
-  { tier: 3, name: '세미프로 리그', base: 54 },
+  { tier: 1, name: '엘리트 프리미어', base: 84 },
+  { tier: 2, name: '슈퍼 디비전', base: 77 },
+  { tier: 3, name: '마스터즈 리그', base: 70 },
+  { tier: 4, name: '챌린지 리그', base: 63 },
+  { tier: 5, name: '세미프로 리그', base: 56 },
+  { tier: 6, name: '아마추어 리그', base: 50 },
 ];
+const NT = LEAGUES.length;                       // 리그 수
+const tierScore = (t) => (NT + 1 - t) / 2;       // 상위 리그일수록 큰 값 (0.5 ~ 3)
 const CLUB_NAMES = [
+  ['로열 크라운 FC', '엠파이어 시티', '타이탄즈 유나이티드', '피닉스 FC', '오로라 SC', '레전드 애슬레틱', '코메트 스타즈', '아틀라스 FC'],
   ['블루웨이브 FC', '레드드래곤즈', '골든이글스', '실버호크 유나이티드', '스톰라이더스', '아이언울브즈', '선라이즈 시티', '나이트폭스'],
+  ['스틸시티 FC', '블레이즈 유나이티드', '라이온하트 SC', '노스윈드 FC', '캐슬록 시티', '에메랄드 FC', '볼케이노 SC', '글래시어 유나이티드'],
   ['그린밸리 FC', '하버포트 SC', '마운틴베어스', '코스탈 유나이티드', '리버사이드 FC', '썬더볼트', '크림슨로즈', '스카이라인 SC'],
+  ['항구도시 FC', '기찻길 유나이티드', '시장골목 SC', '산들바람 FC', '등대 시티', '해바라기 FC', '반딧불 SC', '은하수 유나이티드'],
   ['동네축구단 FC', '청춘 유나이티드', '새싹 시티', '들판 레인저스', '바닷가 FC', '언덕 원더러스', '작은별 SC', '푸른숲 FC'],
 ];
+const OLD_TIER_MAP = { 1: 2, 2: 4, 3: 6 };      // 3부 체계 저장 데이터 변환용
 
 const TRAININGS = [
   { id: 'spd', name: '스프린트 훈련', desc: '속도 ↑', stat: ['spd'], fat: 14 },
@@ -78,6 +87,8 @@ const money = (v) => v >= 10000 ? `${(v / 10000).toFixed(1)}억` : `${Math.round
 let S = null;
 let VIEW = 'player';   // 'player' | 'club'
 let FAST = false;       // 자동 육성 중에는 렌더링/저장 생략
+let LAST_MATCH = null;  // 관전용 최근 경기 데이터
+let RUNNING = false;    // 경기 진행(관전) 중 중복 클릭 방지
 
 function newClubs() {
   const clubs = [];
@@ -115,7 +126,7 @@ function newGame(name, pos, style, roll) {
   const pr = buildProspect(roll || rollProspect(), pos, style);
   const stats = pr.stats;
   const clubs = newClubs();
-  const startClub = pick(clubs.filter((c) => c.tier === 3).slice(3));
+  const startClub = pick(clubs.filter((c) => c.tier === NT).slice(3));
   S = {
     name, pos, style,
     age: START_AGE, season: 1, week: 1,
@@ -231,6 +242,7 @@ function doWeek(trainId) {
   if (S.retired) return;
   const t = TRAININGS.find((x) => x.id === trainId);
   const before = { ...S.stats };
+  LAST_MATCH = null;
   const ovrBefore = ovr();
   const msgs = [];
 
@@ -263,7 +275,7 @@ function doWeek(trainId) {
   if (gains.length) msgs.push(`${t.name}: ${gains.join(', ')}`);
 
   if (msgs.length) addLog(msgs.join(' / '));
-  if (ovr() > ovrBefore) addLog(`OVR 상승! ${ovrBefore} → ${ovr()}`, 'good');
+  if (ovr() > ovrBefore) { addLog(`OVR 상승! ${ovrBefore} → ${ovr()}`, 'good'); toast(`📈 OVR ${ovrBefore} → <b>${ovr()}</b>`, 'good'); }
 
   playMatchWeek();
   randomEvent();
@@ -318,6 +330,22 @@ function runWeeks(n) {
   }
   if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
   render();
+}
+
+// 버튼용: 한 주씩 진행하면서 경기 관전
+async function playWeeks(n) {
+  if (RUNNING) return;
+  RUNNING = true; LIVE.skipAll = false;
+  try {
+    for (let i = 0; i < n; i++) {
+      if (S.retired || S.pending) break;
+      if (needPlan()) { if (S.planAuto) setPlan(recommendPlan().id, true); else break; }
+      doWeek(weekAction());
+      const m = LAST_MATCH;
+      if (m && (WATCH === 'all' || (WATCH === 'mine' && m.played))) await playLive(m);
+    }
+    if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
+  } finally { RUNNING = false; render(); }
 }
 
 /* ---------------- 자동 육성 (은퇴까지 한 번에) ---------------- */
@@ -382,6 +410,7 @@ function injure(msgs) {
   S.morale = clamp(S.morale - 10, 0, 100);
   const kind = pick(['햄스트링', '발목 염좌', '종아리 근육', '무릎 타박상', '허벅지 근육']);
   msgs.push(`⚠ ${kind} 부상! ${w}주 결장 예상`);
+  toast(`🚑 ${kind} 부상 (${w}주)`, 'bad');
 }
 
 function selectionChance() {
@@ -430,6 +459,7 @@ function playMatchWeek() {
     line += S.injury > 0 ? ' — 부상으로 결장' : ' — 벤치 대기 (출전 못함)';
     S.morale = clamp(S.morale - (S.injury > 0 ? 0 : 3), 0, 100);
     addLog(line, cls);
+    LAST_MATCH = matchView(fx, opp, gf, ga, role, 0, 0, null, 0);
     S.week++;
     return;
   }
@@ -454,7 +484,7 @@ function playMatchWeek() {
 
   S.ss.apps++; S.ss.goals += goals; S.ss.assists += assists; S.ss.ratingSum += rating;
   S.cond = clamp(S.cond - (role === 'start' ? 14 : 6) * (S.style === 'iron' ? 0.75 : 1), 0, 100);
-  S.reputation += Math.max(0, rating - 6.5) * (4 - myClub.tier) * 0.6 + goals * 0.5;
+  S.reputation += Math.max(0, rating - 6.5) * tierScore(myClub.tier) * 0.6 + goals * 0.5;
   S.morale = clamp(S.morale + (rating >= 7.5 ? 6 : rating < 6 ? -5 : 1) + (gf > ga ? 2 : gf < ga ? -2 : 0), 0, 100);
 
   // 경기 경험치
@@ -466,8 +496,9 @@ function playMatchWeek() {
   if (assists) detail.push(`🅰${assists}도움`);
   detail.push(`평점 ${rating}`);
   line += ` — ${detail.join(' ')}`;
-  if (rating >= 8.5) { S.ss.motm++; line += ' ⭐ 경기 MVP!'; cls = 'gold'; }
+  if (rating >= 8.5) { S.ss.motm++; line += ' ⭐ 경기 MVP!'; cls = 'gold'; toast('⭐ 경기 MVP!', 'gold'); }
   addLog(line, cls);
+  LAST_MATCH = matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes);
 
   // 경기 중 부상
   if (Math.random() < (S.cond < 25 ? 0.08 : 0.02) * (S.style === 'iron' ? 0.5 : 1)) {
@@ -476,10 +507,35 @@ function playMatchWeek() {
   S.week++;
 }
 
+// 관전 화면용 경기 데이터 만들기
+function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes) {
+  const myGoals = [];
+  for (let i = 0; i < gf; i++) {
+    const mine = i < goals;
+    const g = { scorer: mine ? S.name : randName(), mine };
+    if (!mine && i - goals < assists) { g.assist = S.name; g.assistMine = true; }
+    else if (Math.random() < 0.6) g.assist = randName();
+    myGoals.push(g);
+  }
+  const oppGoals = Array.from({ length: ga }, () => ({ scorer: randName(), assist: Math.random() < 0.6 ? randName() : null }));
+  const meTeam = fx.home ? 'home' : 'away';
+  const chances = role === 'bench' ? [] : Array.from({ length: rint(0, 2) }, () => ({ team: meTeam, name: S.name, mine: true }));
+  const roleTxt = role === 'start' ? '선발' : role === 'sub' ? `교체 ${minutes}분` : S.injury > 0 ? '부상 결장' : '벤치';
+  return {
+    homeName: fx.home ? club().name : opp.name, awayName: fx.home ? opp.name : club().name,
+    homeGoals: fx.home ? myGoals : oppGoals, awayGoals: fx.home ? oppGoals : myGoals,
+    homeMine: fx.home, awayMine: !fx.home, meTeam,
+    meSlot: role === 'bench' ? -1 : { GK: 0, DF: 2, MF: 6, FW: 9 }[S.pos],
+    chances, played: role !== 'bench',
+    sub: `시즌 ${S.season} · ${S.week}라운드 · ${S.name} ${roleTxt}`,
+    footer: role === 'bench' ? `${S.name}: ${roleTxt}` : `${S.name}: ${roleTxt} · 평점 <b>${rating}</b>${goals ? ` · ⚽${goals}` : ''}${assists ? ` · 🅰${assists}` : ''}`,
+  };
+}
+
 function randomEvent() {
   if (Math.random() > 0.12) return;
   const ev = pick([
-    () => { const v = rint(30, 120) * (4 - club().tier); S.money += v; addLog(`📣 지역 광고 촬영 제안! 수입 ${money(v)}원`, 'good'); },
+    () => { const v = Math.round(rint(30, 120) * tierScore(club().tier)); S.money += v; addLog(`📣 지역 광고 촬영 제안! 수입 ${money(v)}원`, 'good'); },
     () => { S.morale = clamp(S.morale + 10, 0, 100); addLog('💌 팬레터가 쏟아졌습니다. 사기 +10', 'good'); },
     () => { S.morale = clamp(S.morale - 8, 0, 100); addLog('📰 언론의 혹평 기사... 사기 -8', 'bad'); },
     () => { const k = pick(keyStats()); growStat(k, 2); addLog(`💡 베테랑 선배의 조언! ${STATS.find((s) => s.key === k).name} 향상`, 'good'); },
@@ -497,7 +553,7 @@ function endSeason() {
   const avg = S.ss.apps ? +(S.ss.ratingSum / S.ss.apps).toFixed(2) : 0;
   const awards = [];
 
-  if (rank === 1) { awards.push(`${lg.name} 우승`); S.reputation += 10 * (4 - c.tier); }
+  if (rank === 1) { awards.push(`${lg.name} 우승`); S.reputation += 10 * tierScore(c.tier); }
   // 득점왕/도움왕: 가상의 경쟁자 기록과 비교
   const rivalGoals = rint(8, 13);
   const rivalAssists = rint(6, 10);
@@ -559,14 +615,15 @@ function showPending() {
 function promoteRelegate(myRank, myTable, movers) {
   // 각 리그: 1위 승격, 8위 강등. 내 리그 외에는 전력 + 랜덤으로 결정
   const result = {};
-  [1, 2, 3].forEach((tier) => {
+  LEAGUES.forEach(({ tier }) => {
     let order;
     if (tier === club().tier) order = myTable.map((t) => t.id);
     else order = S.clubs.filter((x) => x.tier === tier).map((x) => ({ id: x.id, v: x.str + rnd(-6, 6) })).sort((a, b) => b.v - a.v).map((x) => x.id);
     result[tier] = { top: order[0], bottom: order[order.length - 1] };
   });
-  // 2↔1, 3↔2
-  [[2, 1], [3, 2]].forEach(([lo, hi]) => {
+  // 하위 리그 1위 ↔ 상위 리그 8위
+  LEAGUES.slice(1).forEach(({ tier: lo }) => {
+    const hi = lo - 1;
     const up = S.clubs[result[lo].top], down = S.clubs[result[hi].bottom];
     up.tier = hi; down.tier = lo;
     up.str += 4; down.str -= 4;
@@ -585,7 +642,7 @@ function makeOffers() {
 }
 
 function offerFrom(c) {
-  const tierMult = { 1: 6, 2: 2.5, 3: 1 }[c.tier];
+  const tierMult = Math.pow(1.6, NT - c.tier);
   const base = Math.max(800, (ovr() - 45) * 120) * tierMult * (1 + S.reputation / 300);
   return { clubId: c.id, salary: Math.round(base * rnd(0.85, 1.2) / 10) * 10, years: rint(2, 4) };
 }
@@ -691,10 +748,27 @@ function load() {
     S = d;
     const def = { facility: 0, invest: 0, autoSpend: true, planAuto: false, plan: null, planHalf: null, campHalf: null };
     for (const k in def) if (S[k] === undefined) S[k] = def[k];
+    if (S.clubs.length < NT * 8) migrateLeagues();
     return true;
   } } catch (e) { /* ignore */ }
   return false;
 }
+// 예전 3부 리그 저장 데이터를 6부 체계로 변환 (현재 시즌은 새로 시작)
+function migrateLeagues() {
+  const fresh = newClubs();
+  S.clubs.forEach((old) => {
+    const n = fresh.find((c) => c.name === old.name);
+    if (n) { n.tier = OLD_TIER_MAP[old.tier]; n.str = old.str; }
+  });
+  const mine = fresh.find((c) => c.name === club().name);
+  S.clubs = fresh;
+  S.clubId = mine.id;
+  S.pending = null;
+  startSeason();
+  S.planHalf = null;
+  addLog('🌍 리그 개편! 6부 리그 체계로 확장되어 이번 시즌을 새로 시작합니다.', 'gold');
+}
+
 function addLog(text, cls = '') {
   S.log.unshift({ t: `S${S.season} ${Math.min(S.week, WEEKS_PER_SEASON)}주`, text, cls });
   if (S.log.length > 200) S.log.length = 200;
@@ -758,11 +832,13 @@ function render() {
     return `<button class="train ${sel ? 'selected' : ''}" data-train="${t.id}" ${dis && !sel ? 'disabled' : ''}><b>${t.name}${rec && rec.id === t.id ? '<span class="badge">추천</span>' : ''}</b><small>${t.desc} · 피로 ${t.fat}</small></button>`;
   }).join('');
   $('#chk-autoplan').checked = !!S.planAuto;
+  $('#sel-watch').value = WATCH;
+  $('#mini').innerHTML = `<b>${S.name}</b> <span class="pill">${S.pos}</span> <span>OVR <b class="gold-t">${o}</b></span> <span>컨디션 <b>${Math.round(S.cond)}</b></span> <span>💰${money(S.money)}</span>`;
   const left = S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1;
   $('#btn-week').disabled = S.retired || !!S.pending || (need && !S.planAuto);
   $('#btn-half').disabled = $('#btn-week').disabled;
   $('#btn-auto').disabled = S.retired;
-  $('#btn-half').textContent = `⏩ ${half} 끝까지 (${Math.max(left, 0)}주)`;
+  $('#btn-half').textContent = `⏩ 반기 끝까지 (${Math.max(left, 0)}주)`;
   $('#train-hint').textContent = S.retired ? '' : need
     ? '반기마다 훈련 계획을 한 번 정합니다. 추천 계획을 고르거나 원하는 훈련을 고르세요.'
     : `컨디션이 낮으면 자동으로 휴식하고, 부상 중에는 재활합니다. 지금 컨디션 ${Math.round(S.cond)}.`;
@@ -877,7 +953,8 @@ $('#chk-autoplan').addEventListener('change', (e) => {
   if (S.planAuto && needPlan()) setPlan(recommendPlan().id, true);
   save(); render();
 });
-$('#btn-week').addEventListener('click', () => runWeeks(1));
+$('#btn-week').addEventListener('click', () => playWeeks(1));
+$('#sel-watch').addEventListener('change', (e) => setWatch(e.target.value));
 $('#btn-auto').addEventListener('click', () => {
   showModal('⚡ 자동 육성', '<p>추천 훈련 계획·자동 지출·이적(상위 리그 우선)을 알아서 고르며 은퇴할 때까지 한 번에 진행합니다. 은퇴하면 구단 선수단에 자동 등록됩니다.</p>', [
     { label: '은퇴까지 자동 진행', fn: () => { hideModal(); autoCareer(); } },
@@ -889,7 +966,7 @@ $('#btn-start-auto').addEventListener('click', () => {
   newGame(name, selPos, selStyle, curRoll);
   autoCareer();
 });
-$('#btn-half').addEventListener('click', () => runWeeks(S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1));
+$('#btn-half').addEventListener('click', () => playWeeks(S.week <= HALF ? HALF - S.week + 1 : WEEKS_PER_SEASON - S.week + 1));
 $('#tab-shop').addEventListener('change', (e) => {
   if (e.target.id === 'chk-autospend') { S.autoSpend = e.target.checked; addLog(`🤖 자동 지출 ${S.autoSpend ? '켜짐' : '꺼짐'}`); save(); render(); }
 });
@@ -911,7 +988,4 @@ $('#btn-reset').addEventListener('click', () => {
   ]);
 });
 
-load();
-render();
-// 시즌 종료 모달이 떠 있는 상태에서 새로고침한 경우 복구
-if (S && S.pending) showPending();
+// 초기화는 마지막 스크립트(club.js)에서 실행

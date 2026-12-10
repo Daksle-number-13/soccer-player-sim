@@ -2,7 +2,8 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1a14" />
   <title>축구선수 키우기</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -11,7 +12,7 @@
     <h1>⚽ 축구선수 키우기</h1>
     <div class="top-actions">
       <button id="btn-view" class="ghost">🏟 구단 운영</button>
-      <button id="btn-save" class="ghost">저장</button>
+      <button id="btn-save" class="ghost hide-m">저장</button>
       <button id="btn-reset" class="ghost danger">새 게임</button>
     </div>
   </header>
@@ -63,6 +64,7 @@
       </aside>
 
       <main class="main">
+        <div class="mini" id="mini"></div>
         <div class="card week-head">
           <div>
             <div class="muted" id="w-season">-</div>
@@ -75,8 +77,17 @@
           <h3 id="plan-title">훈련 계획</h3>
           <div id="plan-rec" class="rec"></div>
           <div class="train-grid" id="train-grid"></div>
-          <label class="chk"><input type="checkbox" id="chk-autoplan" /> 매 반기 추천 계획 자동 적용</label>
-          <div class="run-row">
+          <div class="opt-row">
+            <label class="chk"><input type="checkbox" id="chk-autoplan" /> 매 반기 추천 계획 자동 적용</label>
+            <label class="chk">📺 경기 관전
+              <select id="sel-watch">
+                <option value="mine">내 출전 경기만</option>
+                <option value="all">모든 경기</option>
+                <option value="off">끄기</option>
+              </select>
+            </label>
+          </div>
+          <div class="run-row sticky">
             <button id="btn-week" class="primary">▶ 1주 진행</button>
             <button id="btn-half" class="primary">⏩ 반기 끝까지</button>
           </div>
@@ -101,6 +112,33 @@
   <!-- 구단 운영 화면 -->
   <section id="screen-club" class="screen hidden"></section>
 
+  <!-- 실시간 경기 관전 -->
+  <div id="live" class="live hidden">
+    <div class="live-box">
+      <div class="scoreboard">
+        <span id="lv-home" class="tname"></span>
+        <b id="lv-score">0 : 0</b>
+        <span id="lv-away" class="tname"></span>
+      </div>
+      <div class="muted small center" id="lv-sub"></div>
+      <div class="clock"><span id="lv-min">0'</span><div class="bar"><i id="lv-prog"></i></div></div>
+      <div class="pitch" id="lv-pitch">
+        <div class="line half"></div><div class="circle"></div>
+        <div class="box l"></div><div class="box r"></div>
+        <div class="goal l"></div><div class="goal r"></div>
+        <div id="lv-ball" class="ball"></div>
+        <div id="lv-flash" class="flash">GOAL!</div>
+      </div>
+      <ul id="lv-feed" class="feed"></ul>
+      <div class="live-actions">
+        <button id="lv-speed" class="ghost">속도 x1</button>
+        <button id="lv-skip" class="primary">결과 보기</button>
+        <button id="lv-skipall" class="ghost">모두 건너뛰기</button>
+      </div>
+    </div>
+  </div>
+  <div id="toasts" class="toasts"></div>
+
   <!-- 모달 -->
   <div id="modal" class="modal hidden">
     <div class="modal-box">
@@ -112,6 +150,7 @@
 
   <footer class="foot muted small">게임 데이터는 브라우저(localStorage)에 자동 저장됩니다. 등장 구단·리그는 모두 가상입니다.</footer>
   <script src="game.js"></script>
+  <script src="live.js"></script>
   <script src="club.js"></script>
 </body>
 </html>
