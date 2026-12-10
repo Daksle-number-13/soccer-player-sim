@@ -271,3 +271,47 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .qk-mres { text-align: center; font-weight: 700; padding: 10px; border-radius: 10px; animation: pop .3s; }
 .qk-mres.ok { background: #2a2108; color: var(--gold); } .qk-mres.no { background: #2a1010; color: var(--red); }
 .qk-actions { grid-template-columns: 1fr 1.4fr; }
+
+/* ---------- 선수 카드 / 필살기 / 업적 / 뉴스 ---------- */
+.choice .opts { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.choice button.sk { border-color: #ff4dd8; background: linear-gradient(135deg, #2a0f2a, #1a1030); box-shadow: 0 0 12px rgba(255, 77, 216, .45); animation: skglow 1.2s ease-in-out infinite alternate; }
+@keyframes skglow { from { box-shadow: 0 0 6px rgba(255, 77, 216, .3); } to { box-shadow: 0 0 16px rgba(255, 77, 216, .8); } }
+
+.pcard { position: relative; width: 180px; margin: 0 auto 10px; border-radius: 14px; padding: 10px 10px 12px; color: #1a1205; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+.pcard.bronze { background: linear-gradient(160deg, #e3a776, #8a5530); }
+.pcard.silver { background: linear-gradient(160deg, #f2f4f7, #8e99a6); }
+.pcard.gold { background: linear-gradient(160deg, #ffe58a, #c8941c); }
+.pcard.legend { background: linear-gradient(120deg, #2b0b4a, #0c2a5a 40%, #3a0b3e); color: #fff; }
+.pcard.legend::after { content: ''; position: absolute; inset: -50%; background: linear-gradient(115deg, transparent 40%, rgba(255,255,255,.35) 50%, rgba(120,255,240,.25) 55%, transparent 65%); animation: holo 3s linear infinite; pointer-events: none; }
+@keyframes holo { from { transform: translateX(-40%); } to { transform: translateX(40%); } }
+.pc-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.pc-top > div:first-child { display: flex; flex-direction: column; line-height: 1; }
+.pc-ovr { font-size: 2rem; font-weight: 900; }
+.pc-top small { font-weight: 800; font-size: .8rem; }
+.pc-skills { display: flex; flex-wrap: wrap; gap: 2px; justify-content: flex-end; max-width: 100px; font-size: 1rem; }
+.pc-name { text-align: center; font-weight: 900; font-size: 1.05rem; margin-top: 2px; }
+.pc-club { text-align: center; font-size: .75rem; opacity: .8; }
+.radar { width: 100%; display: block; }
+.radar text { font-size: 8px; font-weight: 700; fill: currentColor; }
+.radar .r-bg { fill: none; stroke: currentColor; stroke-opacity: .25; stroke-width: .8; }
+.radar .r-val { fill: rgba(61, 220, 132, .45); stroke: #0b7a3c; stroke-width: 1.5; }
+.pcard.legend .radar .r-val { fill: rgba(120, 255, 240, .4); stroke: #7ff; }
+
+.cutin { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; pointer-events: none; background: rgba(0,0,0,.35); animation: cutfade 2.2s ease forwards; }
+.cutin-bar { display: flex; align-items: center; gap: 14px; width: 100%; padding: 18px 24px; background: linear-gradient(90deg, transparent, #ff4dd8 15%, #7a2cff 85%, transparent); transform: skewY(-6deg); animation: cutslide .5s cubic-bezier(.2,1.4,.4,1); color: #fff; justify-content: center; }
+.cutin-icon { font-size: 3rem; filter: drop-shadow(0 0 10px #fff); }
+.cutin small { display: block; font-weight: 700; letter-spacing: 2px; opacity: .9; }
+.cutin b { font-size: 2rem; font-weight: 900; text-shadow: 0 2px 0 #000; }
+@keyframes cutslide { from { transform: skewY(-6deg) translateX(-100%); } to { transform: skewY(-6deg) translateX(0); } }
+@keyframes cutfade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.ach { text-align: center; border: 1px solid var(--line); border-radius: 10px; padding: 8px 4px; opacity: .35; filter: grayscale(1); }
+.ach.on { opacity: 1; filter: none; border-color: var(--gold); background: rgba(255, 204, 77, .08); }
+.ach span { font-size: 1.5rem; display: block; }
+.ach small { font-size: .72rem; line-height: 1.25; display: block; }
+.ach em { color: var(--muted); font-style: normal; }
+
+.ticker { display: flex; gap: 8px; align-items: center; background: #1b1508; border: 1px solid #5a4510; border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; font-size: .88rem; overflow: hidden; }
+.ticker b { color: var(--gold); white-space: nowrap; }
+.ticker span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

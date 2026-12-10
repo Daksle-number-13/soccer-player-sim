@@ -325,7 +325,8 @@ function playLive(m) {
       const def = MOMENTS[mo.type];
       pausedForChoice = true;
       clock = Math.max(clock, mo.min);
-      choiceBox.innerHTML = `<div class="q">${mo.min}' ${def.q}</div><div class="opts">${def.choices.map((c, i) => `<button data-i="${i}">${c.label}<small>성공률 약 ${Math.round(choiceProb(c) * 100)}%</small></button>`).join('')}</div><div class="timer"></div>`;
+      const chs = momentChoices(mo.type);
+      choiceBox.innerHTML = `<div class="q">${mo.min}' ${def.q}</div><div class="opts">${chs.map((c, i) => `<button data-i="${i}" class="${c.skill ? 'sk' : ''}">${c.label}<small>${c.skill ? '필살기 · ' : ''}성공률 약 ${Math.round(choiceProb(c) * 100)}%</small></button>`).join('')}</div><div class="timer"></div>`;
       choiceBox.classList.remove('hidden');
       if (navigator.vibrate) navigator.vibrate(60);
       let auto = null;
@@ -336,7 +337,8 @@ function playLive(m) {
         choiceBox.classList.add('hidden');
         const r = applyMoment(m, i);
         if (!r) { highlight = false; return; }
-        playMomentOutcome(r, actor, attack, def.choices[i ?? 0]);
+        if (r.choice && r.choice.skill) { skillCutin({ icon: r.choice.icon, name: r.choice.skill }, '필살기 발동!'); hold = Math.max(hold, 1.2); }
+        playMomentOutcome(r, actor, attack, r.choice);
       };
       choiceBox.querySelectorAll('button').forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
       auto = setTimeout(() => choose(null), 8000);
@@ -685,7 +687,8 @@ function quickCard(m, idx, total) {
       const mo = m.moment;
       const def = MOMENTS[mo.type];
       const mb = $('#qk-moment');
-      mb.innerHTML = `<div class="choice"><div class="q">${mo.min}' ${def.q}</div><div class="opts">${def.choices.map((c, i) => `<button data-i="${i}">${c.label}<small>성공률 약 ${Math.round(choiceProb(c) * 100)}%</small></button>`).join('')}</div><div class="timer"></div></div>`;
+      const chs = momentChoices(mo.type);
+      mb.innerHTML = `<div class="choice"><div class="q">${mo.min}' ${def.q}</div><div class="opts">${chs.map((c, i) => `<button data-i="${i}" class="${c.skill ? 'sk' : ''}">${c.label}<small>${c.skill ? '필살기 · ' : ''}성공률 약 ${Math.round(choiceProb(c) * 100)}%</small></button>`).join('')}</div><div class="timer"></div></div>`;
       if (navigator.vibrate) navigator.vibrate(60);
       let auto = null;
       const choose = (i) => {
@@ -693,6 +696,7 @@ function quickCard(m, idx, total) {
         if (mo.done) return;
         const r = applyMoment(m, i);
         if (r) {
+          if (r.choice && r.choice.skill) skillCutin({ icon: r.choice.icon, name: r.choice.skill }, '필살기 발동!');
           if (r.gf) addGoal({ team: m.meTeam, min: mo.min, scorer: r.mine ? S.name : '동료', mine: r.mine, assist: r.assist ? S.name : null, assistMine: r.assist });
           if (r.ga) addGoal({ team: m.meTeam === 'home' ? 'away' : 'home', min: mo.min, scorer: randName() });
           mb.innerHTML = `<div class="qk-mres ${r.ok ? 'ok' : 'no'}">${r.text}</div>`;

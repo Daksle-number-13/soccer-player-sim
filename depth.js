@@ -95,9 +95,9 @@ const MOMENTS = {
 
 function momentBonus() { return (hasT('clutch') ? 0.12 : 0) + (hasT('big') ? 0.05 : 0); }
 function choiceProb(c) {
-  if (c.kind === 'pk') return clamp(0.62 + (S.stats.sho - 65) / 200 + momentBonus() + (c.dir === 1 ? -0.05 : 0), 0.3, 0.95);
-  if (c.kind === 'pksave') return clamp(0.28 + (S.stats.gk - 65) / 250 + momentBonus(), 0.1, 0.6);
-  return clamp(c.base + (S.stats[c.stat] - 65) / 150 + momentBonus(), 0.05, 0.95);
+  if (c.kind === 'pk') return clamp(0.62 + (S.stats.sho - 65) / 200 + momentBonus() + (c.dir === 1 ? -0.05 : 0) + skillBonus(c), 0.3, 0.95);
+  if (c.kind === 'pksave') return clamp(0.28 + (S.stats.gk - 65) / 250 + momentBonus() + skillBonus(c), 0.1, 0.8);
+  return clamp(c.base + (S.stats[c.stat] - 65) / 150 + momentBonus() + skillBonus(c), 0.05, 0.95);
 }
 
 function maybeMoment(role) {
@@ -115,8 +115,9 @@ function applyMoment(m, idx) {
   if (!mo || mo.done) return null;
   mo.done = true;
   const def = MOMENTS[mo.type];
-  if (idx == null) idx = def.choices.map(choiceProb).reduce((bi, p, i, a) => (p > a[bi] ? i : bi), 0);
-  const c = def.choices[idx];
+  const choices = momentChoices(mo.type);
+  if (idx == null) idx = choices.map(choiceProb).reduce((bi, p, i, a) => (p > a[bi] ? i : bi), 0);
+  const c = choices[idx] || choices[0];
   const ctx = m.ctx;
   let ok = Math.random() < choiceProb(c);
   let text = '', gf = 0, ga = 0, dRating = 0, assist = false, mine = false;
@@ -165,7 +166,8 @@ function applyMoment(m, idx) {
       .replace(/평점 [\d.]+/, `평점 ${ctx.rating}`);
     m.logRef.cls = ctx.gf > ctx.ga ? 'good' : ctx.gf < ctx.ga ? 'bad' : '';
   }
-  return { ok, text, gf, ga, mine, assist };
+  if (c.skill && ok) news(`${S.name}의 필살기 '${c.skill}' 작렬! 관중석 기립`);
+  return { ok, text, gf, ga, mine, assist, choice: c };
 }
 function unrecord(id, gf, ga) {
   const t = S.table[id];

@@ -168,7 +168,7 @@ function newGame(name, pos, style, roll) {
     name, pos, style,
     age: START_AGE, season: 1, week: 1,
     stats,
-    potential: pr.potential, special: pr.special, traits: pr.traits, trust: 50, rival: null, bold: false,
+    potential: pr.potential, special: pr.special, traits: pr.traits, trust: 50, rival: null, bold: false, skills: [], ach: {}, news: [],
     plan: null, planHalf: null, planAuto: false, autoSpend: true,
     facility: 0, invest: 0, campHalf: null,
     cond: 90, morale: 60, injury: 0,
@@ -344,6 +344,7 @@ function doWeek(trainId) {
   weeklyRival();
   if (hasT('mental') && S.morale < moraleBefore) S.morale += (moraleBefore - S.morale) / 2;
 
+  checkSkills(); checkAchGeneral();
   if (S.week > WEEKS_PER_SEASON && !DEFER_END) endSeason();
   save();
   render();
@@ -422,6 +423,7 @@ async function playWeeks(n) {
         if (WATCH !== 'off' && n > 1) await quickCard(m, i + 1, n);          // 반기 진행: 경기별 결과 카드
         else if (WATCH === 'all' || (WATCH === 'mine' && m.played)) await playLive(m);
         if (m.moment && !m.moment.done) applyMoment(m, null);   // 관전 안 한 경기는 자동 선택
+        afterMatch(m);
         if (n > 1 && !m.cup) summary.push(summaryLine(m));
       }
       if (S.week > WEEKS_PER_SEASON && !S.pending) { endSeason(); break; }
@@ -616,6 +618,7 @@ function playMyGame(opp, home, label, subLabel, cupInfo) {
     mv.ctx = { gf, ga, oppId: opp.id, recorded: false, league: true, rating };
     if (mv.moment && !INTERACTIVE) applyMoment(mv, null);
   }
+  if (!INTERACTIVE) afterMatch(mv);
   LAST_MATCHES.push(mv);
   const fin = mv.ctx || { gf, ga };
 
@@ -659,6 +662,7 @@ function playCupWeek() {
     S.trophies.push(`시즌${S.season} (${S.age}세) 🏆 UEFA 챔피언스리그 우승 (${club().name})`);
     S.reputation += 40; S.money += 500; S.morale = 100;
     addLog('🏆🏆 UEFA 챔피언스리그 우승!! 유럽 정상에 올랐습니다!', 'gold');
+    news(`🏆 ${club().name} 유럽 정상! ${S.name}, 빅이어를 들어 올리다`);
     confetti('🏆');
     toast('🏆 챔피언스리그 우승!!', 'gold');
   } else {
@@ -704,6 +708,8 @@ function playWorldCup() {
   }
   const title = stage === '우승' ? '🏆 월드컵 우승!!' : stage === '준우승' ? '🥈 월드컵 준우승' : stage === '조별리그 탈락' ? '조별리그 탈락' : `${stage} 진출`;
   S.trophies.push(`시즌${S.season} (${S.age}세) 🌍 월드컵 ${stage === '조별리그 탈락' ? '출전' : stage}${goalsTot ? ` · ${goalsTot}골` : ''}`);
+  if (stage === '우승') news(`🌍 대한민국 월드컵 우승!! ${S.name} ${goalsTot}골, 국민 영웅 등극`);
+  else if (['4강', '준우승'].includes(stage)) news(`대한민국 월드컵 ${stage}! ${S.name} 활약 빛났다`);
   S.reputation += { '우승': 60, '준우승': 35, '4강': 20, '8강': 12, '16강': 6 }[stage] || 3;
   addLog(`🌍 월드컵: 대한민국 ${title}${goalsTot ? ` (${S.name} ${goalsTot}골)` : ''}`, 'gold');
   return `<h3>🌍 월드컵 — ${title}</h3><p class="small">${lines.join('<br>')}</p>`;
@@ -769,6 +775,7 @@ function endSeason() {
   if (ovr() >= 84 && avg >= 7.3 && lgBase(c.tier) >= 82 && (rank === 1 || (S.cup && S.cup.result === '우승'))) awards.push('🥇 발롱도르 수상!');
   awards.filter((a) => !a.startsWith('UEFA 챔피언스리그 우승')).forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
   const wc = national && S.season % 4 === 0 ? playWorldCup() : '';
+  awards.filter((a) => !a.startsWith('UEFA') || /우승|결승|4강/.test(a)).forEach((a) => news(a.includes('발롱도르') ? `🥇 ${S.name}, 발롱도르 수상! 세계 최고의 선수 등극` : a.includes('국가대표') ? `${S.name}, 생애 첫 태극마크` : a.includes('득점왕') ? `${S.name}, ${a}` : a.includes('MVP') ? `${S.name}, ${a} 선정` : a.includes('UEFA') && a.includes('우승') ? `${club().name} 유럽 정상! ${S.name} 챔스 우승` : / 우승$/.test(a) ? `${c.name}, ${a}! ${S.name} ${S.ss.goals ? `시즌 ${S.ss.goals}골 ${S.ss.assists}도움` : '평균 평점 ' + avg + ' 맹활약'}` : `${S.name} — ${a}`));
   S.reputation += awards.length * 5;
 
   if (!S.peak || ovr() >= S.peak.ovr) S.peak = { ovr: ovr(), stats: { ...S.stats }, age: S.age };
@@ -889,6 +896,7 @@ function transfer(o) {
   S.trust = 45; S.rival = newRival();
   addLog(`새 팀 주전 경쟁자: ${S.rival.name} (OVR ${S.rival.ovr})`);
   if (abroad) { toast(`✈ 해외 진출! ${c.name}`, 'gold'); confetti('✈'); }
+  news(abroad ? `[오피셜] ${S.name}, ${c.name} 이적 확정! 유럽 무대 도전` : `[오피셜] ${S.name}, ${from} 떠나 ${c.name}행 (연봉 ${money(o.salary)}원)`);
   addLog(`✈ ${from} → ${c.name} (${lgLabel(c.tier)}) ${abroad ? '해외 진출!' : '이적!'} 연봉 ${money(o.salary)}원, ${o.years}년 계약`, 'gold');
   S.reputation += 3;
   nextSeason();
@@ -970,6 +978,9 @@ function load() {
     if (!S.traits) S.traits = rollTraits();
     if (S.trust === undefined) S.trust = 50;
     if (!S.rival) S.rival = newRival();
+    if (!S.skills) S.skills = [];
+    if (!S.ach) S.ach = {};
+    if (!S.news) S.news = [];
     return true;
   } } catch (e) { /* ignore */ }
   return false;
@@ -1009,7 +1020,9 @@ function render() {
 
   const c = club();
   const o = ovr();
-  $('#avatar').textContent = S.pos;
+  $('#p-card').innerHTML = renderCard();
+  const tk = $('#ticker');
+  if (S.news && S.news[0]) { tk.classList.remove('hidden'); tk.innerHTML = `<b>📰 ${S.news[0].paper}</b><span>${S.news[0].text}</span>`; } else tk.classList.add('hidden');
   $('#p-name').textContent = S.name;
   $('#p-sub').textContent = `${S.age}세 · ${POS_NAME[S.pos]} · ${{ talent: '천재형', hard: '노력형', iron: '철강왕' }[S.style]}`;
   $('#p-ovr').textContent = o;
@@ -1117,7 +1130,8 @@ function renderCareer() {
     <h3>시즌별 기록</h3>
     ${S.career.length ? `<table><thead><tr><th>시즌</th><th>나이</th><th class="l">구단</th><th>순위</th><th>경기</th><th>골</th><th>도움</th><th>평점</th><th>OVR</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">아직 완료된 시즌이 없습니다.</p>'}
     <h3 style="margin-top:16px">🏆 수상 / 업적</h3>
-    ${S.trophies.length ? `<ul class="log">${S.trophies.map((t) => `<li class="gold">${t}</li>`).join('')}</ul>` : '<p class="muted">아직 수상 기록이 없습니다.</p>'}`;
+    ${S.trophies.length ? `<ul class="log">${S.trophies.map((t) => `<li class="gold">${t}</li>`).join('')}</ul>` : '<p class="muted">아직 수상 기록이 없습니다.</p>'}
+    ${renderAchNews()}`;
 }
 
 /* ---------------- 모달 ---------------- */
