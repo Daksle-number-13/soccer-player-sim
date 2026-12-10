@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>축구선수 키우기</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <h1>⚽ 축구선수 키우기</h1>
+    <div class="top-actions">
+      <button id="btn-save" class="ghost">저장</button>
+      <button id="btn-reset" class="ghost danger">새 게임</button>
+    </div>
+  </header>
+
+  <!-- 선수 생성 화면 -->
+  <section id="screen-create" class="screen">
+    <div class="card create">
+      <h2>새 선수 만들기</h2>
+      <p class="muted">17세 유망주로 시작합니다. 훈련하고, 경기에 나가고, 이적해서 레전드가 되어 보세요.</p>
+      <label>선수 이름
+        <input id="in-name" maxlength="12" placeholder="예: 박진수" />
+      </label>
+      <label>포지션</label>
+      <div class="pos-grid" id="pos-grid">
+        <button data-pos="FW" class="pos selected">FW<br><small>공격수</small></button>
+        <button data-pos="MF" class="pos">MF<br><small>미드필더</small></button>
+        <button data-pos="DF" class="pos">DF<br><small>수비수</small></button>
+        <button data-pos="GK" class="pos">GK<br><small>골키퍼</small></button>
+      </div>
+      <label>성장 스타일</label>
+      <div class="pos-grid" id="style-grid">
+        <button data-style="talent" class="pos selected">천재형<br><small>잠재력 높음</small></button>
+        <button data-style="hard" class="pos">노력형<br><small>훈련 효율↑</small></button>
+        <button data-style="iron" class="pos">철강왕<br><small>부상·피로↓</small></button>
+      </div>
+      <button id="btn-start" class="primary big">커리어 시작</button>
+    </div>
+  </section>
+
+  <!-- 메인 게임 화면 -->
+  <section id="screen-game" class="screen hidden">
+    <div class="layout">
+      <aside class="card profile">
+        <div class="avatar" id="avatar">FW</div>
+        <h2 id="p-name">-</h2>
+        <div class="muted" id="p-sub">-</div>
+        <div class="ovr-box"><span>OVR</span><strong id="p-ovr">0</strong><small id="p-pot">잠재 0</small></div>
+        <div class="bars">
+          <div class="bar-row"><span>컨디션</span><div class="bar"><i id="b-cond"></i></div><b id="t-cond"></b></div>
+          <div class="bar-row"><span>사기</span><div class="bar"><i id="b-mor" class="blue"></i></div><b id="t-mor"></b></div>
+        </div>
+        <ul class="kv" id="p-info"></ul>
+        <h3>능력치</h3>
+        <ul class="stats" id="p-stats"></ul>
+      </aside>
+
+      <main class="main">
+        <div class="card week-head">
+          <div>
+            <div class="muted" id="w-season">-</div>
+            <h2 id="w-title">-</h2>
+          </div>
+          <div class="next-match" id="w-next">-</div>
+        </div>
+
+        <div class="card">
+          <h3>이번 주 활동 선택</h3>
+          <div class="train-grid" id="train-grid"></div>
+          <div class="muted small" id="train-hint">활동을 고르면 한 주가 진행되고 리그 경기가 열립니다.</div>
+        </div>
+
+        <div class="tabs">
+          <button class="tab active" data-tab="log">기록</button>
+          <button class="tab" data-tab="table">리그 순위</button>
+          <button class="tab" data-tab="shop">상점</button>
+          <button class="tab" data-tab="career">커리어</button>
+        </div>
+        <div class="card tab-body" id="tab-log"><ul class="log" id="log"></ul></div>
+        <div class="card tab-body hidden" id="tab-table"></div>
+        <div class="card tab-body hidden" id="tab-shop"></div>
+        <div class="card tab-body hidden" id="tab-career"></div>
+      </main>
+    </div>
+  </section>
+
+  <!-- 모달 -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <h2 id="m-title"></h2>
+      <div id="m-body"></div>
+      <div id="m-actions" class="m-actions"></div>
+    </div>
+  </div>
+
+  <footer class="foot muted small">게임 데이터는 브라우저(localStorage)에 자동 저장됩니다. 등장 구단·리그는 모두 가상입니다.</footer>
+  <script src="game.js"></script>
+</body>
+</html>

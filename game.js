@@ -1,0 +1,699 @@
+'use strict';
+/* ============================================================
+ * 축구선수 키우기 - 시뮬레이션 웹게임
+ * 모든 구단/리그는 가상입니다.
+ * ============================================================ */
+
+const SAVE_KEY = 'soccer-player-sim-v1';
+const WEEKS_PER_SEASON = 14;          // 8팀 더블 라운드로빈
+const START_AGE = 17;
+const FORCE_RETIRE_AGE = 38;
+
+const STATS = [
+  { key: 'spd', name: '속도' },
+  { key: 'sho', name: '슈팅' },
+  { key: 'pas', name: '패스' },
+  { key: 'dri', name: '드리블' },
+  { key: 'def', name: '수비' },
+  { key: 'phy', name: '피지컬' },
+  { key: 'gk',  name: '골키핑' },
+];
+
+// 포지션별 OVR 가중치
+const POS_WEIGHTS = {
+  FW: { spd: .22, sho: .34, pas: .10, dri: .22, def: .02, phy: .10, gk: 0 },
+  MF: { spd: .14, sho: .14, pas: .32, dri: .22, def: .10, phy: .08, gk: 0 },
+  DF: { spd: .16, sho: .02, pas: .12, dri: .06, def: .42, phy: .22, gk: 0 },
+  GK: { spd: .04, sho: 0,   pas: .08, dri: 0,   def: .08, phy: .10, gk: .70 },
+};
+const POS_NAME = { FW: '공격수', MF: '미드필더', DF: '수비수', GK: '골키퍼' };
+
+// 가상 리그/구단 (tier 1 = 1부)
+const LEAGUES = [
+  { tier: 1, name: '슈퍼 디비전', base: 78 },
+  { tier: 2, name: '챌린지 리그', base: 66 },
+  { tier: 3, name: '세미프로 리그', base: 54 },
+];
+const CLUB_NAMES = [
+  ['블루웨이브 FC', '레드드래곤즈', '골든이글스', '실버호크 유나이티드', '스톰라이더스', '아이언울브즈', '선라이즈 시티', '나이트폭스'],
+  ['그린밸리 FC', '하버포트 SC', '마운틴베어스', '코스탈 유나이티드', '리버사이드 FC', '썬더볼트', '크림슨로즈', '스카이라인 SC'],
+  ['동네축구단 FC', '청춘 유나이티드', '새싹 시티', '들판 레인저스', '바닷가 FC', '언덕 원더러스', '작은별 SC', '푸른숲 FC'],
+];
+
+const TRAININGS = [
+  { id: 'spd', name: '스프린트 훈련', desc: '속도 ↑', stat: ['spd'], fat: 14 },
+  { id: 'sho', name: '슈팅 훈련', desc: '슈팅 ↑', stat: ['sho'], fat: 12 },
+  { id: 'pas', name: '패스 훈련', desc: '패스 ↑', stat: ['pas'], fat: 10 },
+  { id: 'dri', name: '드리블 훈련', desc: '드리블 ↑', stat: ['dri'], fat: 12 },
+  { id: 'def', name: '수비 전술', desc: '수비 ↑', stat: ['def'], fat: 12 },
+  { id: 'phy', name: '웨이트 트레이닝', desc: '피지컬 ↑', stat: ['phy'], fat: 16 },
+  { id: 'gk',  name: '골키퍼 훈련', desc: '골키핑 ↑', stat: ['gk'], fat: 12 },
+  { id: 'hard', name: '고강도 종합훈련', desc: '주요 능력치 전체 ↑ / 피로↑↑ 부상위험', stat: 'key', fat: 30, mult: 0.75 },
+  { id: 'rest', name: '휴식', desc: '컨디션 크게 회복, 사기 ↑', rest: true },
+];
+
+const SHOP = [
+  { id: 'boots', name: '프로 축구화', price: 300, desc: '훈련 효율 +10% (영구)', once: true },
+  { id: 'nutri', name: '전속 영양사', price: 800, desc: '매주 컨디션 회복 +6 (영구)', once: true },
+  { id: 'coach', name: '개인 코치 계약', price: 1500, desc: '훈련 효율 +20% (영구)', once: true },
+  { id: 'camp', name: '해외 전지훈련', price: 600, desc: '즉시 주요 능력치 +2, 컨디션 -20' },
+  { id: 'spa', name: '재활 센터 이용', price: 150, desc: '컨디션 +40, 부상 1주 단축' },
+  { id: 'pr', name: '언론 인터뷰 진행', price: 100, desc: '사기 +15, 명성 +3' },
+];
+
+/* ---------------- 유틸 ---------------- */
+const $ = (s) => document.querySelector(s);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const rint = (a, b) => Math.floor(rnd(a, b + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+function poisson(l) { let L = Math.exp(-l), k = 0, p = 1; do { k++; p *= Math.random(); } while (p > L); return k - 1; }
+const money = (v) => v >= 10000 ? `${(v / 10000).toFixed(1)}억` : `${Math.round(v).toLocaleString()}만`;
+
+/* ---------------- 상태 ---------------- */
+let S = null;
+
+function newClubs() {
+  const clubs = [];
+  LEAGUES.forEach((lg, li) => {
+    CLUB_NAMES[li].forEach((name, i) => {
+      clubs.push({ id: clubs.length, name, tier: lg.tier, str: Math.round(lg.base + 5 - i * 1.4 + rnd(-1.5, 1.5)) });
+    });
+  });
+  return clubs;
+}
+
+function newGame(name, pos, style) {
+  const base = { spd: 40, sho: 40, pas: 40, dri: 40, def: 40, phy: 40, gk: 20 };
+  const w = POS_WEIGHTS[pos];
+  const stats = {};
+  for (const s of STATS) {
+    stats[s.key] = Math.round(base[s.key] + w[s.key] * 30 + rnd(-4, 4));
+  }
+  if (pos === 'GK') { stats.gk = rint(50, 56); stats.sho = rint(20, 28); }
+  const clubs = newClubs();
+  const startClub = pick(clubs.filter((c) => c.tier === 3).slice(3));
+  S = {
+    name, pos, style,
+    age: START_AGE, season: 1, week: 1,
+    stats,
+    potential: style === 'talent' ? rint(86, 94) : style === 'hard' ? rint(78, 86) : rint(76, 84),
+    cond: 90, morale: 60, injury: 0,
+    money: 100, salary: 1200, contract: 2,
+    reputation: 0,
+    clubId: startClub.id,
+    clubs,
+    items: {},
+    table: null, fixtures: null,
+    ss: null, // 시즌 기록
+    career: [],
+    trophies: [],
+    log: [],
+    retired: false,
+  };
+  startSeason();
+  addLog(`${name} 선수가 ${startClub.name}에 입단했습니다! 연봉 ${money(S.salary)}원, 계약 ${S.contract}년.`, 'gold');
+  save();
+}
+
+function club(id = S.clubId) { return S.clubs[id]; }
+function leagueOf(tier) { return LEAGUES.find((l) => l.tier === tier); }
+
+function ovr(stats = S.stats, pos = S.pos) {
+  const w = POS_WEIGHTS[pos];
+  let v = 0;
+  for (const k in w) v += stats[k] * w[k];
+  return Math.round(v);
+}
+function keyStats() {
+  const w = POS_WEIGHTS[S.pos];
+  return Object.keys(w).sort((a, b) => w[b] - w[a]).slice(0, 3);
+}
+
+/* ---------------- 시즌 / 일정 ---------------- */
+function startSeason() {
+  const tier = club().tier;
+  const teams = S.clubs.filter((c) => c.tier === tier).map((c) => c.id);
+  // 원형 라운드로빈 (8팀 → 7라운드 x 2)
+  const rounds = [];
+  const arr = teams.slice();
+  for (let r = 0; r < arr.length - 1; r++) {
+    const pairs = [];
+    for (let i = 0; i < arr.length / 2; i++) pairs.push([arr[i], arr[arr.length - 1 - i]]);
+    rounds.push(pairs);
+    arr.splice(1, 0, arr.pop());
+  }
+  const second = rounds.map((r) => r.map(([a, b]) => [b, a]));
+  S.fixtures = rounds.concat(second);
+  S.table = {};
+  teams.forEach((id) => (S.table[id] = { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }));
+  S.ss = { apps: 0, goals: 0, assists: 0, ratingSum: 0, cleanSheets: 0, motm: 0 };
+  S.week = 1;
+}
+
+function myFixture(week = S.week) {
+  const round = S.fixtures[week - 1];
+  if (!round) return null;
+  for (const [h, a] of round) {
+    if (h === S.clubId) return { home: true, opp: a };
+    if (a === S.clubId) return { home: false, opp: h };
+  }
+  return null;
+}
+
+function simScore(strA, strB, homeA) {
+  const diff = strA - strB + (homeA ? 2 : -2);
+  const la = clamp(1.35 * Math.exp(diff / 14), 0.2, 4.5);
+  const lb = clamp(1.35 * Math.exp(-diff / 14), 0.2, 4.5);
+  return [poisson(la), poisson(lb)];
+}
+
+function record(id, gf, ga) {
+  const t = S.table[id];
+  t.p++; t.gf += gf; t.ga += ga;
+  if (gf > ga) { t.w++; t.pts += 3; } else if (gf === ga) { t.d++; t.pts += 1; } else t.l++;
+}
+
+function sortedTable() {
+  return Object.entries(S.table)
+    .map(([id, t]) => ({ id: +id, ...t }))
+    .sort((a, b) => b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf);
+}
+
+/* ---------------- 주간 진행 ---------------- */
+function trainMult() {
+  let m = 1;
+  if (S.style === 'hard') m *= 1.25;
+  if (S.items.boots) m *= 1.1;
+  if (S.items.coach) m *= 1.2;
+  m *= 0.7 + S.morale / 200;          // 사기 영향 (0.7 ~ 1.2)
+  return m;
+}
+
+function growStat(k, amount) {
+  // 잠재력에 가까울수록, 나이가 많을수록 성장 둔화
+  const cur = ovr();
+  const room = clamp((S.potential - cur) / 20, 0.08, 1.3);
+  const ageF = S.age <= 21 ? 1.25 : S.age <= 25 ? 1 : S.age <= 29 ? 0.6 : 0.25;
+  const capF = S.stats[k] >= 90 ? 0.35 : 1;
+  const g = amount * room * ageF * capF;
+  S.stats[k] = clamp(+(S.stats[k] + g).toFixed(2), 1, 99);
+  return g;
+}
+
+function doWeek(trainId) {
+  if (S.retired) return;
+  const t = TRAININGS.find((x) => x.id === trainId);
+  const before = { ...S.stats };
+  const ovrBefore = ovr();
+  const msgs = [];
+
+  if (S.injury > 0) {
+    S.cond = clamp(S.cond + 25, 0, 100);
+    msgs.push(`부상 재활 중... (남은 기간 ${S.injury}주)`);
+  } else if (t.rest) {
+    S.cond = clamp(S.cond + 38, 0, 100);
+    S.morale = clamp(S.morale + 6, 0, 100);
+    msgs.push('충분히 휴식했습니다. 컨디션 회복!');
+  } else {
+    const condF = S.cond < 30 ? 0.5 : 1;
+    const targets = t.stat === 'key' ? keyStats() : t.stat;
+    const mult = (t.mult || 1) * trainMult() * condF;
+    targets.forEach((k) => growStat(k, rnd(0.9, 1.7) * mult));
+    let fat = t.fat;
+    if (S.style === 'iron') fat *= 0.75;
+    S.cond = clamp(S.cond - fat, 0, 100);
+    // 부상 체크
+    let risk = (t.id === 'hard' ? 0.06 : 0.015) + (S.cond < 25 ? 0.10 : 0);
+    if (S.style === 'iron') risk *= 0.5;
+    if (Math.random() < risk) injure(msgs);
+  }
+  if (S.items.nutri) S.cond = clamp(S.cond + 6, 0, 100);
+
+  const gains = STATS.map((s) => {
+    const d = S.stats[s.key] - before[s.key];
+    return d >= 0.05 ? `${s.name} +${d.toFixed(1)}` : null;
+  }).filter(Boolean);
+  if (gains.length) msgs.push(`${t.name}: ${gains.join(', ')}`);
+
+  addLog(msgs.join(' / '));
+  if (ovr() > ovrBefore) addLog(`OVR 상승! ${ovrBefore} → ${ovr()}`, 'good');
+
+  playMatchWeek();
+  randomEvent();
+
+  // 주급 지급
+  S.money += S.salary / 52;
+  S.cond = clamp(S.cond + 8, 0, 100);   // 기본 자연 회복
+  if (S.injury > 0) S.injury--;
+
+  if (S.week > WEEKS_PER_SEASON) endSeason();
+  save();
+  render();
+}
+
+function injure(msgs) {
+  const w = rint(1, 4);
+  S.injury = w;
+  S.morale = clamp(S.morale - 10, 0, 100);
+  const kind = pick(['햄스트링', '발목 염좌', '종아리 근육', '무릎 타박상', '허벅지 근육']);
+  msgs.push(`⚠ ${kind} 부상! ${w}주 결장 예상`);
+}
+
+function selectionChance() {
+  if (S.injury > 0) return 0;
+  const diff = ovr() - club().str;
+  let p = 1 / (1 + Math.exp(-(diff + 4) / 3));
+  p += (S.morale - 50) / 400;
+  if (S.cond < 35) p -= 0.25;
+  return clamp(p, 0.03, 0.97);
+}
+
+function playMatchWeek() {
+  const fx = myFixture();
+  const myClub = club();
+  // 다른 경기 시뮬레이션
+  for (const [h, a] of S.fixtures[S.week - 1]) {
+    if (h === S.clubId || a === S.clubId) continue;
+    const [gh, ga] = simScore(S.clubs[h].str, S.clubs[a].str, true);
+    record(h, gh, ga); record(a, ga, gh);
+  }
+  if (!fx) { S.week++; return; }
+  const opp = S.clubs[fx.opp];
+
+  // 출전 결정
+  const r = Math.random();
+  const p = selectionChance();
+  let role = 'bench';
+  if (r < p) role = 'start';
+  else if (r < p + (1 - p) * 0.45 && S.injury === 0) role = 'sub';
+
+  let myStr = myClub.str;
+  const myOvr = ovr();
+  const condF = (S.cond - 60) / 20;
+  if (role === 'start') myStr += (myOvr - myClub.str) * 0.25 + condF;
+  if (role === 'sub') myStr += (myOvr - myClub.str) * 0.08;
+
+  const [gf, ga] = simScore(myStr, opp.str, fx.home);
+  record(S.clubId, gf, ga); record(opp.id, ga, gf);
+
+  const res = gf > ga ? '승' : gf === ga ? '무' : '패';
+  const vs = `${fx.home ? '홈' : '원정'} vs ${opp.name}`;
+  let line = `[${S.week}R] ${vs} ${gf}:${ga} ${res}`;
+  let cls = gf > ga ? 'good' : gf < ga ? 'bad' : '';
+
+  if (role === 'bench') {
+    line += S.injury > 0 ? ' — 부상으로 결장' : ' — 벤치 대기 (출전 못함)';
+    S.morale = clamp(S.morale - (S.injury > 0 ? 0 : 3), 0, 100);
+    addLog(line, cls);
+    S.week++;
+    return;
+  }
+
+  // 개인 기록
+  const minutes = role === 'start' ? 90 : rint(15, 35);
+  const share = minutes / 90;
+  const scoreP = { FW: 0.38, MF: 0.16, DF: 0.06, GK: 0 }[S.pos] * (S.stats.sho / 65) * share;
+  const assistP = { FW: 0.2, MF: 0.3, DF: 0.1, GK: 0.02 }[S.pos] * (S.stats.pas / 65) * share;
+  let goals = 0, assists = 0;
+  for (let i = 0; i < gf; i++) {
+    const x = Math.random();
+    if (x < scoreP) goals++;
+    else if (x < scoreP + assistP) assists++;
+  }
+  let rating = 6.2 + (myOvr - opp.str) * 0.03 + goals * 1.0 + assists * 0.6 + (gf - ga) * 0.15 + rnd(-0.6, 0.6) + condF * 0.1;
+  if ((S.pos === 'DF' || S.pos === 'GK') && role === 'start') {
+    rating += ga === 0 ? 0.9 : -ga * 0.25;
+    if (ga === 0) S.ss.cleanSheets++;
+  }
+  rating = clamp(+rating.toFixed(1), 3.5, 10);
+
+  S.ss.apps++; S.ss.goals += goals; S.ss.assists += assists; S.ss.ratingSum += rating;
+  S.cond = clamp(S.cond - (role === 'start' ? 14 : 6) * (S.style === 'iron' ? 0.75 : 1), 0, 100);
+  S.reputation += Math.max(0, rating - 6.5) * (4 - myClub.tier) * 0.6 + goals * 0.5;
+  S.morale = clamp(S.morale + (rating >= 7.5 ? 6 : rating < 6 ? -5 : 1) + (gf > ga ? 2 : gf < ga ? -2 : 0), 0, 100);
+
+  // 경기 경험치
+  keyStats().forEach((k) => growStat(k, (rating - 5.5) * 0.12 * share));
+
+  const detail = [];
+  detail.push(role === 'start' ? '선발' : `교체 ${minutes}분`);
+  if (goals) detail.push(`⚽${goals}골`);
+  if (assists) detail.push(`🅰${assists}도움`);
+  detail.push(`평점 ${rating}`);
+  line += ` — ${detail.join(' ')}`;
+  if (rating >= 8.5) { S.ss.motm++; line += ' ⭐ 경기 MVP!'; cls = 'gold'; }
+  addLog(line, cls);
+
+  // 경기 중 부상
+  if (Math.random() < (S.cond < 25 ? 0.08 : 0.02) * (S.style === 'iron' ? 0.5 : 1)) {
+    const m = []; injure(m); addLog(m.join(''), 'bad');
+  }
+  S.week++;
+}
+
+function randomEvent() {
+  if (Math.random() > 0.12) return;
+  const ev = pick([
+    () => { const v = rint(30, 120) * (4 - club().tier); S.money += v; addLog(`📣 지역 광고 촬영 제안! 수입 ${money(v)}원`, 'good'); },
+    () => { S.morale = clamp(S.morale + 10, 0, 100); addLog('💌 팬레터가 쏟아졌습니다. 사기 +10', 'good'); },
+    () => { S.morale = clamp(S.morale - 8, 0, 100); addLog('📰 언론의 혹평 기사... 사기 -8', 'bad'); },
+    () => { const k = pick(keyStats()); growStat(k, 2); addLog(`💡 베테랑 선배의 조언! ${STATS.find((s) => s.key === k).name} 향상`, 'good'); },
+    () => { S.cond = clamp(S.cond - 15, 0, 100); addLog('🤒 감기 기운... 컨디션 -15', 'bad'); },
+  ]);
+  ev();
+}
+
+/* ---------------- 시즌 종료 ---------------- */
+function endSeason() {
+  const table = sortedTable();
+  const rank = table.findIndex((t) => t.id === S.clubId) + 1;
+  const c = club();
+  const lg = leagueOf(c.tier);
+  const avg = S.ss.apps ? +(S.ss.ratingSum / S.ss.apps).toFixed(2) : 0;
+  const awards = [];
+
+  if (rank === 1) { awards.push(`${lg.name} 우승`); S.reputation += 10 * (4 - c.tier); }
+  // 득점왕/도움왕: 가상의 경쟁자 기록과 비교
+  const rivalGoals = rint(8, 13);
+  const rivalAssists = rint(6, 10);
+  if (S.ss.goals > rivalGoals) awards.push(`${lg.name} 득점왕 (${S.ss.goals}골)`);
+  if (S.ss.assists > rivalAssists) awards.push(`${lg.name} 도움왕 (${S.ss.assists}도움)`);
+  if (S.ss.apps >= 8 && avg >= 7.6) awards.push(`${lg.name} 시즌 MVP`);
+  if (S.age <= 21 && S.ss.apps >= 7 && avg >= 7.0) awards.push(`${lg.name} 영플레이어상`);
+  if (ovr() >= 82 && avg >= 7.0 && S.ss.apps >= 7) awards.push('국가대표 발탁');
+  awards.forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
+  S.reputation += awards.length * 5;
+
+  S.career.push({
+    season: S.season, age: S.age, club: c.name, tier: c.tier, rank,
+    apps: S.ss.apps, goals: S.ss.goals, assists: S.ss.assists, avg, ovr: ovr(),
+  });
+
+  // 승강
+  const movers = [];
+  promoteRelegate(rank, table, movers);
+
+  // 노화 & 성장/하락
+  S.age++;
+  if (S.age >= 30) {
+    const dec = S.age >= 34 ? 2.2 : S.age >= 32 ? 1.4 : 0.7;
+    ['spd', 'phy', 'dri'].forEach((k) => (S.stats[k] = clamp(S.stats[k] - rnd(dec * 0.6, dec * 1.4), 1, 99)));
+  }
+  S.cond = 90; S.injury = 0;
+  S.morale = clamp(S.morale + (awards.length ? 10 : 0), 30, 100);
+  S.contract--;
+
+  // 구단 전력 소폭 변동
+  S.clubs.forEach((x) => (x.str = Math.round(clamp(x.str + rnd(-1.5, 1.5), leagueOf(x.tier).base - 8, leagueOf(x.tier).base + 8))));
+
+  const summary = `
+    <p><b>${c.name}</b> (${lg.name}) 최종 <b>${rank}위</b></p>
+    <p>출전 ${S.ss.apps}경기 · ${S.ss.goals}골 · ${S.ss.assists}도움 · 평균평점 ${avg || '-'}</p>
+    ${movers.length ? `<p>${movers.join('<br>')}</p>` : ''}
+    ${awards.length ? `<p class="gold">🏆 ${awards.join('<br>🏆 ')}</p>` : ''}
+    <p class="muted">나이 ${S.age}세 · OVR ${ovr()} · 남은 계약 ${Math.max(S.contract, 0)}년</p>`;
+
+  S.season++;
+  S.pending = { summary, offers: S.age >= FORCE_RETIRE_AGE ? [] : makeOffers(), force: S.age >= FORCE_RETIRE_AGE };
+  if (S.contract <= 0) { const r = offerFrom(club()); r.salary = Math.round(r.salary * 0.9); S.pending.renew = r; }
+  save();
+  showPending();
+}
+
+function showPending() {
+  const P = S.pending;
+  if (P.force) { showModal(`시즌 ${S.season - 1} 종료`, P.summary + '<p>은퇴 나이가 되었습니다.</p>', [{ label: '은퇴식으로', fn: retire }]); return; }
+  showSeasonEnd(P.summary, P.offers);
+}
+
+function promoteRelegate(myRank, myTable, movers) {
+  // 각 리그: 1위 승격, 8위 강등. 내 리그 외에는 전력 + 랜덤으로 결정
+  const result = {};
+  [1, 2, 3].forEach((tier) => {
+    let order;
+    if (tier === club().tier) order = myTable.map((t) => t.id);
+    else order = S.clubs.filter((x) => x.tier === tier).map((x) => ({ id: x.id, v: x.str + rnd(-6, 6) })).sort((a, b) => b.v - a.v).map((x) => x.id);
+    result[tier] = { top: order[0], bottom: order[order.length - 1] };
+  });
+  // 2↔1, 3↔2
+  [[2, 1], [3, 2]].forEach(([lo, hi]) => {
+    const up = S.clubs[result[lo].top], down = S.clubs[result[hi].bottom];
+    up.tier = hi; down.tier = lo;
+    up.str += 4; down.str -= 4;
+    if (up.id === S.clubId) movers.push(`🎉 ${up.name} ${leagueOf(hi).name} 승격!`);
+    if (down.id === S.clubId) movers.push(`😢 ${down.name} ${leagueOf(lo).name} 강등...`);
+  });
+}
+
+function makeOffers() {
+  const myOvr = ovr();
+  const cands = S.clubs.filter((c) => c.id !== S.clubId && myOvr + S.reputation / 25 >= c.str - 6);
+  const shuffled = cands.sort(() => Math.random() - 0.5).sort((a, b) => a.tier - b.tier).slice(0, 6);
+  const n = S.contract <= 0 ? 3 : (Math.random() < 0.5 ? rint(0, 2) : 0);
+  const offers = shuffled.slice(0, n).map((c) => offerFrom(c));
+  return offers;
+}
+
+function offerFrom(c) {
+  const tierMult = { 1: 6, 2: 2.5, 3: 1 }[c.tier];
+  const base = Math.max(800, (ovr() - 45) * 120) * tierMult * (1 + S.reputation / 300);
+  return { clubId: c.id, salary: Math.round(base * rnd(0.85, 1.2) / 10) * 10, years: rint(2, 4) };
+}
+
+function showSeasonEnd(summary, offers) {
+  const actions = [];
+  const cur = club();
+  let body = summary;
+  if (offers.length) body += '<h3>📩 이적 / 계약 제안</h3>';
+  offers.forEach((o) => {
+    const c = S.clubs[o.clubId];
+    actions.push({
+      html: `<b>${c.name}</b> <small>(${leagueOf(c.tier).name} · 전력 ${c.str})</small><br>연봉 ${money(o.salary)}원 · ${o.years}년 계약`,
+      cls: 'offer',
+      fn: () => { transfer(o); },
+    });
+  });
+  if (S.contract <= 0) {
+    const renew = S.pending.renew;
+    actions.push({ html: `<b>${cur.name} 재계약</b><br>연봉 ${money(renew.salary)}원 · ${renew.years}년`, cls: 'offer', fn: () => { S.salary = renew.salary; S.contract = renew.years; addLog(`${cur.name}와 재계약 (연봉 ${money(S.salary)}원)`, 'gold'); nextSeason(); } });
+  } else {
+    actions.push({ label: `${cur.name}에 잔류하기`, fn: nextSeason });
+  }
+  if (S.age >= 32) actions.push({ label: '현역 은퇴하기', fn: retire, cls: 'ghost danger' });
+  showModal(`시즌 ${S.season - 1} 종료`, body, actions);
+}
+
+function transfer(o) {
+  const c = S.clubs[o.clubId];
+  const from = club().name;
+  S.clubId = c.id; S.salary = o.salary; S.contract = o.years;
+  addLog(`✈ ${from} → ${c.name} 이적! 연봉 ${money(o.salary)}원, ${o.years}년 계약`, 'gold');
+  S.reputation += 3;
+  nextSeason();
+}
+
+function nextSeason() {
+  S.pending = null;
+  hideModal();
+  startSeason();
+  addLog(`===== 시즌 ${S.season} 개막 (${S.age}세, ${club().name}) =====`, 'gold');
+  save(); render();
+}
+
+function retire() {
+  S.retired = true;
+  S.pending = null;
+  hideModal();
+  const tot = S.career.reduce((a, s) => ({ apps: a.apps + s.apps, goals: a.goals + s.goals, assists: a.assists + s.assists }), { apps: 0, goals: 0, assists: 0 });
+  const peak = Math.max(...S.career.map((s) => s.ovr), ovr());
+  const score = peak + S.trophies.length * 2 + S.reputation / 10;
+  const grade = score >= 125 ? '🌟 전설 (Legend)' : score >= 105 ? '🏅 월드클래스' : score >= 90 ? '👍 리그 스타' : score >= 75 ? '⚽ 성실한 프로' : '🌱 언더독';
+  addLog(`${S.name} 선수 현역 은퇴. 등급: ${grade}`, 'gold');
+  save(); render();
+  showModal('은퇴 – 커리어 결산', `
+    <div class="score">${grade}</div>
+    <p>${S.career.length}시즌 · ${tot.apps}경기 · ${tot.goals}골 · ${tot.assists}도움</p>
+    <p>최고 OVR ${peak} · 명성 ${Math.round(S.reputation)} · 수상 ${S.trophies.length}회</p>
+    <p>모은 재산 ${money(S.money)}원</p>`, [
+    { label: '새 선수로 다시 시작', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
+    { label: '기록 보기', fn: hideModal, cls: 'ghost' },
+  ]);
+}
+
+/* ---------------- 상점 ---------------- */
+function buy(id) {
+  const it = SHOP.find((x) => x.id === id);
+  if (S.money < it.price || (it.once && S.items[id])) return;
+  S.money -= it.price;
+  if (it.once) S.items[id] = true;
+  if (id === 'camp') { keyStats().forEach((k) => growStat(k, 2 / 0.9)); S.cond = clamp(S.cond - 20, 0, 100); }
+  if (id === 'spa') { S.cond = clamp(S.cond + 40, 0, 100); S.injury = Math.max(0, S.injury - 1); }
+  if (id === 'pr') { S.morale = clamp(S.morale + 15, 0, 100); S.reputation += 3; }
+  addLog(`🛒 ${it.name} 구매 (-${money(it.price)}원)`);
+  save(); render();
+}
+
+/* ---------------- 저장 ---------------- */
+function save() { if (S) localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.stats) { S = d; return true; } } catch (e) { /* ignore */ }
+  return false;
+}
+function addLog(text, cls = '') {
+  S.log.unshift({ t: `S${S.season} ${Math.min(S.week, WEEKS_PER_SEASON)}주`, text, cls });
+  if (S.log.length > 200) S.log.length = 200;
+}
+
+/* ---------------- 렌더링 ---------------- */
+function render() {
+  if (!S) { $('#screen-create').classList.remove('hidden'); $('#screen-game').classList.add('hidden'); return; }
+  $('#screen-create').classList.add('hidden');
+  $('#screen-game').classList.remove('hidden');
+
+  const c = club();
+  const o = ovr();
+  $('#avatar').textContent = S.pos;
+  $('#p-name').textContent = S.name;
+  $('#p-sub').textContent = `${S.age}세 · ${POS_NAME[S.pos]} · ${{ talent: '천재형', hard: '노력형', iron: '철강왕' }[S.style]}`;
+  $('#p-ovr').textContent = o;
+  $('#p-pot').textContent = `잠재 ${S.potential}`;
+
+  setBar('#b-cond', '#t-cond', S.cond);
+  setBar('#b-mor', '#t-mor', S.morale, true);
+
+  $('#p-info').innerHTML = [
+    ['소속', `${c.name}`],
+    ['리그', `${leagueOf(c.tier).name} (전력 ${c.str})`],
+    ['연봉 / 계약', `${money(S.salary)}원 / ${Math.max(S.contract, 0)}년`],
+    ['보유 자금', `${money(S.money)}원`],
+    ['명성', Math.round(S.reputation)],
+    ['상태', S.injury > 0 ? `🚑 부상 (${S.injury}주)` : S.retired ? '은퇴' : '정상'],
+    ['선발 가능성', S.retired ? '-' : `${Math.round(selectionChance() * 100)}%`],
+  ].map(([k, v]) => `<li><span class="muted">${k}</span><b>${v}</b></li>`).join('');
+
+  const ks = keyStats();
+  $('#p-stats').innerHTML = STATS.map((s) => {
+    const v = S.stats[s.key];
+    return `<li class="${ks.includes(s.key) ? 'key' : ''}"><span>${s.name}</span><div class="bar"><i style="width:${v}%"></i></div><b>${Math.floor(v)}</b></li>`;
+  }).join('');
+
+  // 주차 헤더
+  $('#w-season').textContent = `시즌 ${S.pending ? S.season - 1 : S.season} · ${leagueOf(c.tier).name}`;
+  $('#w-title').textContent = S.retired ? '은퇴한 선수입니다' : S.pending ? '시즌 종료' : `${S.week}주차 / ${WEEKS_PER_SEASON}`;
+  const fx = !S.retired && myFixture();
+  $('#w-next').innerHTML = fx ? `다음 경기: <b>${fx.home ? '홈' : '원정'} vs ${S.clubs[fx.opp].name}</b> (전력 ${S.clubs[fx.opp].str})` : '-';
+
+  // 훈련 버튼
+  $('#train-grid').innerHTML = TRAININGS
+    .filter((t) => !(t.id === 'gk' && S.pos !== 'GK') && !(S.pos === 'GK' && t.id === 'sho'))
+    .map((t) => {
+      const dis = S.retired || (S.injury > 0 && !t.rest);
+      return `<button class="train" data-train="${t.id}" ${dis ? 'disabled' : ''}><b>${t.name}</b><small>${t.desc}${t.fat ? ` · 피로 ${t.fat}` : ''}</small></button>`;
+    }).join('') + (S.injury > 0 && !S.retired ? '' : '');
+  $('#train-hint').textContent = S.injury > 0 ? '부상 중에는 휴식(재활)만 가능합니다.' : '활동을 고르면 한 주가 진행되고 리그 경기가 열립니다. 컨디션이 30 미만이면 훈련 효율이 떨어지고 부상 위험이 커집니다.';
+
+  // 로그
+  $('#log').innerHTML = S.log.map((l) => `<li class="${l.cls}"><span class="wk">${l.t}</span>${l.text}</li>`).join('');
+
+  renderTable();
+  renderShop();
+  renderCareer();
+}
+
+function setBar(barSel, txtSel, v, blue) {
+  const el = $(barSel);
+  el.style.width = `${v}%`;
+  el.className = blue ? 'blue' : v < 30 ? 'bad' : v < 55 ? 'warn' : '';
+  $(txtSel).textContent = Math.round(v);
+}
+
+function renderTable() {
+  const rows = sortedTable().map((t, i) => `
+    <tr class="${t.id === S.clubId ? 'me' : ''}"><td>${i + 1}</td><td class="l">${S.clubs[t.id].name}</td>
+    <td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf - t.ga}</td><td><b>${t.pts}</b></td></tr>`).join('');
+  const avg = S.ss.apps ? (S.ss.ratingSum / S.ss.apps).toFixed(2) : '-';
+  $('#tab-table').innerHTML = `
+    <h3>${leagueOf(club().tier).name} 순위 <small class="muted">(1위 승격/우승 · 8위 강등)</small></h3>
+    <table><thead><tr><th>#</th><th class="l">구단</th><th>경기</th><th>승</th><th>무</th><th>패</th><th>득실</th><th>승점</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted small">이번 시즌 내 기록: ${S.ss.apps}경기 · ${S.ss.goals}골 · ${S.ss.assists}도움 · 평균평점 ${avg}${S.pos === 'GK' || S.pos === 'DF' ? ` · 무실점 ${S.ss.cleanSheets}` : ''}</p>`;
+}
+
+function renderShop() {
+  $('#tab-shop').innerHTML = `<h3>상점 <small class="muted">보유 ${money(S.money)}원</small></h3><div class="shop-grid">${SHOP.map((it) => {
+    const owned = it.once && S.items[it.id];
+    const dis = S.retired || owned || S.money < it.price;
+    return `<div class="item"><b>${it.name}</b><p>${it.desc}</p><button class="primary" data-buy="${it.id}" ${dis ? 'disabled' : ''}>${owned ? '보유 중' : `${money(it.price)}원`}</button></div>`;
+  }).join('')}</div>`;
+}
+
+function renderCareer() {
+  const rows = S.career.map((s) => `<tr><td>${s.season}</td><td>${s.age}</td><td class="l">${s.club}</td><td>${s.tier}부 ${s.rank}위</td><td>${s.apps}</td><td>${s.goals}</td><td>${s.assists}</td><td>${s.avg || '-'}</td><td>${s.ovr}</td></tr>`).join('');
+  $('#tab-career').innerHTML = `
+    <h3>시즌별 기록</h3>
+    ${S.career.length ? `<table><thead><tr><th>시즌</th><th>나이</th><th class="l">구단</th><th>순위</th><th>경기</th><th>골</th><th>도움</th><th>평점</th><th>OVR</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="muted">아직 완료된 시즌이 없습니다.</p>'}
+    <h3 style="margin-top:16px">🏆 수상 / 업적</h3>
+    ${S.trophies.length ? `<ul class="log">${S.trophies.map((t) => `<li class="gold">${t}</li>`).join('')}</ul>` : '<p class="muted">아직 수상 기록이 없습니다.</p>'}`;
+}
+
+/* ---------------- 모달 ---------------- */
+function showModal(title, body, actions) {
+  $('#m-title').textContent = title;
+  $('#m-body').innerHTML = body;
+  const box = $('#m-actions');
+  box.innerHTML = '';
+  actions.forEach((a) => {
+    const b = document.createElement('button');
+    b.className = a.cls || 'primary';
+    if (a.html) b.innerHTML = a.html; else b.textContent = a.label;
+    b.onclick = a.fn;
+    box.appendChild(b);
+  });
+  $('#modal').classList.remove('hidden');
+}
+function hideModal() { $('#modal').classList.add('hidden'); }
+
+/* ---------------- 이벤트 바인딩 ---------------- */
+let selPos = 'FW', selStyle = 'talent';
+function bindSelect(gridSel, attr, setter) {
+  $(gridSel).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $(gridSel).querySelectorAll('button').forEach((x) => x.classList.remove('selected'));
+    b.classList.add('selected');
+    setter(b.dataset[attr]);
+  });
+}
+bindSelect('#pos-grid', 'pos', (v) => (selPos = v));
+bindSelect('#style-grid', 'style', (v) => (selStyle = v));
+
+$('#btn-start').addEventListener('click', () => {
+  const name = $('#in-name').value.trim() || '무명 유망주';
+  newGame(name, selPos, selStyle);
+  render();
+});
+$('#train-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-train]');
+  if (b && !b.disabled) doWeek(b.dataset.train);
+});
+$('#tab-shop').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-buy]');
+  if (b && !b.disabled) buy(b.dataset.buy);
+});
+document.querySelector('.tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.tab'); if (!b) return;
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tab-body').forEach((x) => x.classList.add('hidden'));
+  $(`#tab-${b.dataset.tab}`).classList.remove('hidden');
+});
+$('#btn-save').addEventListener('click', () => { save(); if (S) { addLog('💾 저장 완료'); render(); } });
+$('#btn-reset').addEventListener('click', () => {
+  showModal('새 게임', '<p>현재 선수 기록이 모두 삭제됩니다. 새로 시작할까요?</p>', [
+    { label: '삭제하고 새로 시작', cls: 'primary', fn: () => { localStorage.removeItem(SAVE_KEY); location.reload(); } },
+    { label: '취소', cls: 'ghost', fn: hideModal },
+  ]);
+});
+
+load();
+render();
+// 시즌 종료 모달이 떠 있는 상태에서 새로고침한 경우 복구
+if (S && S.pending) showPending();
