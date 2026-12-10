@@ -145,8 +145,8 @@ function applyMoment(m, idx) {
   if (ctx.recorded && ctx.league) { unrecord(S.clubId, ctx.gf, ctx.ga); unrecord(ctx.oppId, ctx.ga, ctx.gf); }
   ctx.gf += gf; ctx.ga += ga;
   if (ctx.recorded && ctx.league) { record(S.clubId, ctx.gf, ctx.ga); record(ctx.oppId, ctx.ga, ctx.gf); }
-  if (mine) S.ss.goals++;
-  if (assist) S.ss.assists++;
+  if (mine) { S.ss.goals++; m.myGoals = (m.myGoals || 0) + 1; }
+  if (assist) { S.ss.assists++; m.myAssists = (m.myAssists || 0) + 1; }
   S.ss.ratingSum += dRating;
   ctx.rating = clamp(+(ctx.rating + dRating).toFixed(1), 3.5, 10);
   S.reputation += ok ? 1.5 * tierScore(club().tier) : 0;

@@ -61,8 +61,18 @@ function newClubState(name) {
   me.name = name; me.me = true;
   C = { name, myId: me.id, clubs, season: 1, round: 1, money: 500, facility: 0, fixtures: null, table: null, ps: {}, log: [], history: [], trophies: [] };
   startClubSeason();
+  absorbFund();
   clubLog(`🏟 ${name} 창단! ${lgLabel(START_TIER)}에서 출발합니다.`, 'gold');
   saveClub();
+}
+// 은퇴 선수들이 남긴 구단 운영 자금 입금
+function absorbFund() {
+  const f = +localStorage.getItem(FUND_KEY) || 0;
+  if (f > 0 && C) {
+    C.money += f; localStorage.removeItem(FUND_KEY);
+    clubLog(`💰 은퇴 선수 기부금 ${money(f)}원이 구단 자금으로 입금됐습니다!`, 'gold');
+    saveClub();
+  }
 }
 function myClubObj() { return C.clubs[C.myId]; }
 
@@ -257,6 +267,7 @@ function showView(v) {
 
 function renderClub() {
   loadClubIfNeeded();
+  absorbFund();
   const el = $('#screen-club');
   if (!C) {
     el.innerHTML = `

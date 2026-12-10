@@ -125,21 +125,19 @@
       <div class="muted small center" id="lv-sub"></div>
       <div class="clock"><span id="lv-min">0'</span><div class="bar"><i id="lv-prog"></i></div></div>
       <div class="pitch" id="lv-pitch">
-        <div class="line half"></div><div class="circle"></div>
-        <div class="box l"></div><div class="box r"></div>
-        <div class="goal l"></div><div class="goal r"></div>
-        <div id="lv-ball" class="ball"></div>
+        <canvas id="lv-canvas"></canvas>
         <div id="lv-flash" class="flash">GOAL!</div>
       </div>
       <div id="lv-choice" class="choice hidden"></div>
       <ul id="lv-feed" class="feed"></ul>
       <div class="live-actions">
-        <button id="lv-speed" class="ghost">속도 x1</button>
+        <button id="lv-speed" class="ghost">속도 x2</button>
         <button id="lv-skip" class="primary">결과 보기</button>
         <button id="lv-skipall" class="ghost">모두 건너뛰기</button>
       </div>
     </div>
   </div>
+  <div id="quick" class="live hidden"><div class="live-box qk" id="qk-box"></div></div>
   <div id="toasts" class="toasts"></div>
 
   <!-- 모달 -->
@@ -155,6 +153,7 @@
   <script src="game.js"></script>
   <script src="live.js"></script>
   <script src="depth.js"></script>
+  <script src="life.js"></script>
   <script src="club.js"></script>
 </body>
 </html>
