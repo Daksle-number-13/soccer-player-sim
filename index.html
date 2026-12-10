@@ -53,10 +53,12 @@
         <div class="avatar" id="avatar">FW</div>
         <h2 id="p-name">-</h2>
         <div class="muted" id="p-sub">-</div>
+        <div class="traits" id="p-traits"></div>
         <div class="ovr-box"><span>OVR</span><strong id="p-ovr">0</strong><small id="p-pot">잠재 0</small></div>
         <div class="bars">
           <div class="bar-row"><span>컨디션</span><div class="bar"><i id="b-cond"></i></div><b id="t-cond"></b></div>
           <div class="bar-row"><span>사기</span><div class="bar"><i id="b-mor" class="blue"></i></div><b id="t-mor"></b></div>
+          <div class="bar-row"><span>감독신뢰</span><div class="bar"><i id="b-trust" class="purple"></i></div><b id="t-trust"></b></div>
         </div>
         <ul class="kv" id="p-info"></ul>
         <h3>능력치</h3>
@@ -129,6 +131,7 @@
         <div id="lv-ball" class="ball"></div>
         <div id="lv-flash" class="flash">GOAL!</div>
       </div>
+      <div id="lv-choice" class="choice hidden"></div>
       <ul id="lv-feed" class="feed"></ul>
       <div class="live-actions">
         <button id="lv-speed" class="ghost">속도 x1</button>
@@ -151,6 +154,7 @@
   <footer class="foot muted small">게임 데이터는 브라우저(localStorage)에 자동 저장됩니다. 국내 리그는 가상, 해외 리그는 실제 이름을 사용합니다(개인 비영리용).</footer>
   <script src="game.js"></script>
   <script src="live.js"></script>
+  <script src="depth.js"></script>
   <script src="club.js"></script>
 </body>
 </html>

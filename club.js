@@ -379,6 +379,8 @@ $('#screen-club').addEventListener('change', (e) => { if (e.target.id === 'club-
 $('#btn-view').addEventListener('click', () => showView(VIEW === 'club' ? 'player' : 'club'));
 
 /* ---------------- 초기화 (모든 스크립트 로드 후) ---------------- */
+curRoll = rollProspect();
+renderProspect();
 load();
 render();
 // 시즌 종료 모달이 떠 있는 상태에서 새로고침한 경우 복구

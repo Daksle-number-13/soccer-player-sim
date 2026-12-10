@@ -123,6 +123,8 @@ let VIEW = 'player';   // 'player' | 'club'
 let FAST = false;       // 자동 육성 중에는 렌더링/저장 생략
 let LAST_MATCHES = [];  // 관전용 이번 주 경기 데이터
 let RUNNING = false;    // 경기 진행(관전) 중 중복 클릭 방지
+let INTERACTIVE = false; // 결정적 순간을 사용자가 직접 선택하는 모드
+let DEFER_END = false;   // 관전 후에 시즌 종료 처리
 
 function newClubs() {
   const clubs = [];
@@ -142,7 +144,7 @@ function rollProspect() {
   off[special] += 9;
   let pot = 58 + rnd(0, 16) + rnd(0, 16);
   if (Math.random() < 0.06) pot += rint(4, 8);                     // 초특급 유망주
-  return { off, special, potRoll: Math.round(pot) };
+  return { off, special, potRoll: Math.round(pot), traits: rollTraits() };
 }
 function buildProspect(roll, pos, style) {
   const base = { spd: 40, sho: 40, pas: 40, dri: 40, def: 40, phy: 40, gk: 20 };
@@ -152,7 +154,7 @@ function buildProspect(roll, pos, style) {
   if (pos === 'GK') { stats.gk = clamp(52 + roll.off.gk, 38, 72); stats.sho = clamp(24 + Math.round(roll.off.sho / 2), 12, 40); }
   else stats.gk = clamp(18 + Math.round(roll.off.gk / 2), 8, 30);
   const potential = clamp(roll.potRoll + { talent: 5, hard: -1, iron: -2 }[style], 55, 99);
-  return { stats, potential, special: roll.special };
+  return { stats, potential, special: roll.special, traits: roll.traits || rollTraits() };
 }
 function potGrade(p) { return p >= 92 ? 'S' : p >= 86 ? 'A' : p >= 79 ? 'B' : p >= 72 ? 'C' : 'D'; }
 
@@ -165,7 +167,7 @@ function newGame(name, pos, style, roll) {
     name, pos, style,
     age: START_AGE, season: 1, week: 1,
     stats,
-    potential: pr.potential, special: pr.special,
+    potential: pr.potential, special: pr.special, traits: pr.traits, trust: 50, rival: null, bold: false,
     plan: null, planHalf: null, planAuto: false, autoSpend: true,
     facility: 0, invest: 0, campHalf: null,
     cond: 90, morale: 60, injury: 0,
@@ -181,6 +183,7 @@ function newGame(name, pos, style, roll) {
     log: [],
     retired: false,
   };
+  S.rival = newRival();
   startSeason();
   addLog(`${name} 선수가 ${startClub.name}에 입단했습니다! 연봉 ${money(S.salary)}원, 계약 ${S.contract}년.`, 'gold');
   save();
@@ -220,6 +223,10 @@ function startSeason() {
   S.ss = { apps: 0, goals: 0, assists: 0, ratingSum: 0, cleanSheets: 0, motm: 0 };
   S.week = 1;
   S.cup = cupQualified() ? { alive: true, met: [], result: null } : null;
+  if (S.rival && ovr() - S.rival.ovr >= 5) {
+    S.rival = newRival(true);
+    addLog(`🆕 구단이 새 경쟁자 ${S.rival.name}(OVR ${S.rival.ovr})을(를) 영입했습니다. 주전 경쟁 시작!`, 'bad');
+  }
   if (S.cup) addLog(`🏆 ${club().name}, 이번 시즌 UEFA 챔피언스리그 출전!`, 'gold');
 }
 
@@ -258,6 +265,7 @@ function trainMult() {
   if (S.style === 'hard') m *= 1.25;
   if (S.items.boots) m *= 1.1;
   if (S.items.coach) m *= 1.2;
+  if (hasT('worker')) m *= 1.12;
   m *= 1 + 0.08 * (S.facility || 0);
   m *= 0.7 + S.morale / 200;          // 사기 영향 (0.7 ~ 1.2)
   return m;
@@ -267,7 +275,10 @@ function growStat(k, amount) {
   // 잠재력에 가까울수록, 나이가 많을수록 성장 둔화
   const cur = ovr();
   const room = clamp((S.potential - cur) / 20, 0.08, 1.3);
-  const ageF = S.age <= 21 ? 1.25 : S.age <= 25 ? 1 : S.age <= 29 ? 0.6 : 0.25;
+  let ageF = S.age <= 21 ? 1.25 : S.age <= 25 ? 1 : S.age <= 29 ? 0.6 : 0.25;
+  if (S.age <= 21 && hasT('early')) ageF *= 1.2;
+  if (S.age <= 21 && hasT('late')) ageF *= 0.85;
+  if (S.age >= 26 && hasT('late')) ageF *= 1.25;
   const capF = S.stats[k] >= 90 ? 0.35 : 1;
   const g = amount * room * ageF * capF;
   S.stats[k] = clamp(+(S.stats[k] + g).toFixed(2), 1, 99);
@@ -279,6 +290,7 @@ function doWeek(trainId) {
   const t = TRAININGS.find((x) => x.id === trainId);
   const before = { ...S.stats };
   LAST_MATCHES = [];
+  const moraleBefore = S.morale;
   const ovrBefore = ovr();
   const msgs = [];
 
@@ -300,6 +312,7 @@ function doWeek(trainId) {
     // 부상 체크
     let risk = (t.id === 'hard' ? 0.06 : 0.015) + (S.cond < 25 ? 0.10 : 0);
     if (S.style === 'iron') risk *= 0.5;
+    if (hasT('glass')) risk *= 1.6;
     if (Math.random() < risk) injure(msgs);
   }
   if (S.items.nutri) S.cond = clamp(S.cond + 6, 0, 100);
@@ -322,8 +335,10 @@ function doWeek(trainId) {
   if (S.autoSpend) autoSpend();
   S.cond = clamp(S.cond + 8, 0, 100);   // 기본 자연 회복
   if (S.injury > 0) S.injury--;
+  weeklyRival();
+  if (hasT('mental') && S.morale < moraleBefore) S.morale += (moraleBefore - S.morale) / 2;
 
-  if (S.week > WEEKS_PER_SEASON) endSeason();
+  if (S.week > WEEKS_PER_SEASON && !DEFER_END) endSeason();
   save();
   render();
 }
@@ -377,10 +392,15 @@ async function playWeeks(n) {
     for (let i = 0; i < n; i++) {
       if (S.retired || S.pending) break;
       if (needPlan()) { if (S.planAuto) setPlan(recommendPlan().id, true); else break; }
-      doWeek(weekAction());
+      INTERACTIVE = true; DEFER_END = true;
+      try { doWeek(weekAction()); } finally { INTERACTIVE = false; DEFER_END = false; }
       for (const m of LAST_MATCHES.slice()) {
         if (WATCH === 'all' || (WATCH === 'mine' && m.played)) await playLive(m);
+        if (m.moment && !m.moment.done) applyMoment(m, null);   // 관전 안 한 경기는 자동 선택
       }
+      if (S.week > WEEKS_PER_SEASON && !S.pending) { endSeason(); break; }
+      save(); render();
+      await maybeDrama();
     }
     if (!S.pending && !S.retired && needPlan() && S.planAuto) setPlan(recommendPlan().id, true);
   } finally { RUNNING = false; render(); }
@@ -453,8 +473,11 @@ function injure(msgs) {
 
 function selectionChance() {
   if (S.injury > 0) return 0;
-  const diff = ovr() - club().str;
-  let p = 1 / (1 + Math.exp(-(diff + 4) / 3));
+  // 주전 경쟁자와의 능력 차 + 감독 신뢰도 + 팀 수준 대비 실력
+  const diff = ovr() - S.rival.ovr + (S.trust - 50) / 8;
+  let p = 1 / (1 + Math.exp(-(diff + 1.5) / 2.5));
+  const gap = ovr() - club().str;
+  if (gap < -8) p *= clamp(1 + (gap + 8) / 12, 0.2, 1);
   p += (S.morale - 50) / 400;
   if (S.cond < 35) p -= 0.25;
   return clamp(p, 0.03, 0.97);
@@ -472,6 +495,8 @@ function playMatchWeek() {
     const opp = S.clubs[fx.opp];
     const r = playMyGame(opp, fx.home, `[${S.week}R]`, `시즌 ${S.season} · ${S.week}라운드`);
     record(S.clubId, r.gf, r.ga); record(opp.id, r.ga, r.gf);
+    const lm = LAST_MATCHES[LAST_MATCHES.length - 1];
+    if (lm && lm.ctx) lm.ctx.recorded = true;
   }
   S.week++;
 }
@@ -488,7 +513,7 @@ function playMyGame(opp, home, label, subLabel, cupInfo) {
   let myStr = myClub.str;
   const myOvr = ovr();
   const condF = (S.cond - 60) / 20;
-  if (role === 'start') myStr += (myOvr - myClub.str) * 0.25 + condF;
+  if (role === 'start') myStr += (myOvr - myClub.str) * 0.25 + condF + (cupInfo && hasT('big') ? 3 : 0);
   if (role === 'sub') myStr += (myOvr - myClub.str) * 0.08;
 
   const [gf, ga] = simScore(myStr, opp.str, home);
@@ -522,6 +547,12 @@ function playMyGame(opp, home, label, subLabel, cupInfo) {
     if (ga === 0) S.ss.cleanSheets++;
   }
   rating = clamp(+rating.toFixed(1), 3.5, 10);
+  addTrust(rating >= 7.5 ? 4 : rating >= 7 ? 2 : rating < 6 ? -3 : 0.5);
+  if (S.bold) {
+    S.bold = false;
+    if (goals > 0) { S.reputation += 5; toast('🔥 약속을 지켰다!', 'gold'); }
+    else { S.morale = clamp(S.morale - 8, 0, 100); S.reputation = Math.max(0, S.reputation - 3); }
+  }
 
   S.ss.apps++; S.ss.goals += goals; S.ss.assists += assists; S.ss.ratingSum += rating;
   S.cond = clamp(S.cond - (role === 'start' ? 14 : 6) * (S.style === 'iron' ? 0.75 : 1), 0, 100);
@@ -539,13 +570,23 @@ function playMyGame(opp, home, label, subLabel, cupInfo) {
   line += ` — ${detail.join(' ')}`;
   if (rating >= 8.5) { S.ss.motm++; line += ' ⭐ 경기 MVP!'; cls = 'gold'; toast('⭐ 경기 MVP!', 'gold'); }
   addLog(line, cls);
-  LAST_MATCHES.push(matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLabel, cupInfo));
+  const logRef = S.log[0];
+  const mv = matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLabel, cupInfo);
+  mv.logRef = logRef;
+  // 결정적 순간 (리그 경기만)
+  if (!cupInfo) {
+    mv.moment = maybeMoment(role);
+    mv.ctx = { gf, ga, oppId: opp.id, recorded: false, league: true, rating };
+    if (mv.moment && !INTERACTIVE) applyMoment(mv, null);
+  }
+  LAST_MATCHES.push(mv);
+  const fin = mv.ctx || { gf, ga };
 
   // 경기 중 부상
-  if (Math.random() < (S.cond < 25 ? 0.08 : 0.02) * (S.style === 'iron' ? 0.5 : 1)) {
+  if (Math.random() < (S.cond < 25 ? 0.08 : 0.02) * (S.style === 'iron' ? 0.5 : 1) * (hasT('glass') ? 1.6 : 1)) {
     const m = []; injure(m); addLog(m.join(''), 'bad');
   }
-  return { gf, ga, role, myStr };
+  return { gf: fin.gf, ga: fin.ga, role, myStr };
 }
 
 /* ---------------- 챔피언스리그 (상위 리그 강팀만 출전) ---------------- */
@@ -581,6 +622,7 @@ function playCupWeek() {
     S.trophies.push(`시즌${S.season} (${S.age}세) 🏆 UEFA 챔피언스리그 우승 (${club().name})`);
     S.reputation += 40; S.money += 500; S.morale = 100;
     addLog('🏆🏆 UEFA 챔피언스리그 우승!! 유럽 정상에 올랐습니다!', 'gold');
+    confetti('🏆');
     toast('🏆 챔피언스리그 우승!!', 'gold');
   } else {
     addLog(`챔피언스리그 ${name} 통과! 다음 라운드 진출`, 'good');
@@ -650,7 +692,7 @@ function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLa
     homeMine: fx.home, awayMine: !fx.home, meTeam,
     meSlot: role === 'bench' ? -1 : { GK: 0, DF: 2, MF: 6, FW: 9 }[S.pos],
     chances, played: role !== 'bench',
-    sub: `${subLabel} · ${S.name} ${roleTxt}`, cup: !!cupInfo,
+    sub: `${subLabel} · ${S.name} ${roleTxt}`, cup: !!cupInfo, roleTxt,
     footer: role === 'bench' ? `${S.name}: ${roleTxt}` : `${S.name}: ${roleTxt} · 평점 <b>${rating}</b>${goals ? ` · ⚽${goals}` : ''}${assists ? ` · 🅰${assists}` : ''}`,
   };
 }
@@ -658,7 +700,7 @@ function matchView(fx, opp, gf, ga, role, goals, assists, rating, minutes, subLa
 function randomEvent() {
   if (Math.random() > 0.12) return;
   const ev = pick([
-    () => { const v = Math.round(rint(30, 120) * tierScore(club().tier)); S.money += v; addLog(`📣 지역 광고 촬영 제안! 수입 ${money(v)}원`, 'good'); },
+    () => { const v = Math.round(rint(30, 120) * tierScore(club().tier) * (hasT('star') ? 2 : 1)); S.money += v; addLog(`📣 지역 광고 촬영 제안! 수입 ${money(v)}원`, 'good'); },
     () => { S.morale = clamp(S.morale + 10, 0, 100); addLog('💌 팬레터가 쏟아졌습니다. 사기 +10', 'good'); },
     () => { S.morale = clamp(S.morale - 8, 0, 100); addLog('📰 언론의 혹평 기사... 사기 -8', 'bad'); },
     () => { const k = pick(keyStats()); growStat(k, 2); addLog(`💡 베테랑 선배의 조언! ${STATS.find((s) => s.key === k).name} 향상`, 'good'); },
@@ -678,14 +720,14 @@ function endSeason() {
 
   if (rank === 1) { awards.push(`${lgLabel(c.tier)} 우승`); S.reputation += 10 * tierScore(c.tier); }
   // 득점왕/도움왕: 가상의 경쟁자 기록과 비교
-  const rivalGoals = rint(8, 13);
+  const rivalGoals = rint(10, 16);
   const rivalAssists = rint(6, 10);
   if (S.ss.goals > rivalGoals) awards.push(`${lgLabel(c.tier)} 득점왕 (${S.ss.goals}골)`);
   if (S.ss.assists > rivalAssists) awards.push(`${lgLabel(c.tier)} 도움왕 (${S.ss.assists}도움)`);
   if (S.ss.apps >= 8 && avg >= 7.6) awards.push(`${lgLabel(c.tier)} 시즌 MVP`);
   if (S.age <= 21 && S.ss.apps >= 7 && avg >= 7.0) awards.push(`${lgLabel(c.tier)} 영플레이어상`);
   const national = ovr() >= 76 && S.ss.apps >= 5 && avg >= 6.6;
-  if (national) awards.push('국가대표 발탁');
+  if (national && !S.capped) { awards.push('🇰🇷 국가대표 첫 발탁!'); S.capped = true; }
   if (S.cup && S.cup.result) awards.push(`UEFA 챔피언스리그 ${S.cup.result === '우승' ? '우승 🏆' : `${S.cup.result} 진출`}`);
   if (ovr() >= 84 && avg >= 7.3 && lgBase(c.tier) >= 82 && (rank === 1 || (S.cup && S.cup.result === '우승'))) awards.push('🥇 발롱도르 수상!');
   awards.filter((a) => !a.startsWith('UEFA 챔피언스리그 우승')).forEach((a) => S.trophies.push(`시즌${S.season} (${S.age}세) ${a}`));
@@ -708,7 +750,7 @@ function endSeason() {
   // 노화 & 성장/하락
   S.age++;
   if (S.age >= 30) {
-    const dec = S.age >= 34 ? 2.2 : S.age >= 32 ? 1.4 : 0.7;
+    const dec = (S.age >= 34 ? 2.2 : S.age >= 32 ? 1.4 : 0.7) * (hasT('late') ? 0.5 : hasT('early') ? 1.3 : 1);
     ['spd', 'phy', 'dri'].forEach((k) => (S.stats[k] = clamp(S.stats[k] - rnd(dec * 0.6, dec * 1.4), 1, 99)));
   }
   S.cond = 90; S.injury = 0;
@@ -732,6 +774,7 @@ function endSeason() {
   if (S.contract <= 0) { const r = offerFrom(club()); r.salary = Math.round(r.salary * 0.9); S.pending.renew = r; }
   save();
   showPending();
+  if (awards.length || wc) confetti(awards.some((a) => a.includes('발롱도르')) ? '🥇' : '🎉');
 }
 
 function showPending() {
@@ -803,7 +846,9 @@ function transfer(o) {
   const from = club().name;
   const abroad = leagueOf(c.tier).country !== '국내' && leagueOf(club().tier).country === '국내';
   S.clubId = c.id; S.salary = o.salary; S.contract = o.years;
-  if (abroad) toast(`✈ 해외 진출! ${c.name}`, 'gold');
+  S.trust = 45; S.rival = newRival();
+  addLog(`새 팀 주전 경쟁자: ${S.rival.name} (OVR ${S.rival.ovr})`);
+  if (abroad) { toast(`✈ 해외 진출! ${c.name}`, 'gold'); confetti('✈'); }
   addLog(`✈ ${from} → ${c.name} (${lgLabel(c.tier)}) ${abroad ? '해외 진출!' : '이적!'} 연봉 ${money(o.salary)}원, ${o.years}년 계약`, 'gold');
   S.reputation += 3;
   nextSeason();
@@ -879,6 +924,9 @@ function load() {
     const def = { facility: 0, invest: 0, autoSpend: true, planAuto: false, plan: null, planHalf: null, campHalf: null };
     for (const k in def) if (S[k] === undefined) S[k] = def[k];
     if (S.clubs.length < NT * 8) migrateLeagues();
+    if (!S.traits) S.traits = rollTraits();
+    if (S.trust === undefined) S.trust = 50;
+    if (!S.rival) S.rival = newRival();
     return true;
   } } catch (e) { /* ignore */ }
   return false;
@@ -923,6 +971,8 @@ function render() {
   $('#p-sub').textContent = `${S.age}세 · ${POS_NAME[S.pos]} · ${{ talent: '천재형', hard: '노력형', iron: '철강왕' }[S.style]}`;
   $('#p-ovr').textContent = o;
   $('#p-pot').textContent = `잠재 ${S.potential}`;
+  $('#p-traits').innerHTML = traitChips(S.traits);
+  setBar('#b-trust', '#t-trust', S.trust, false, true);
 
   setBar('#b-cond', '#t-cond', S.cond);
   setBar('#b-mor', '#t-mor', S.morale, true);
@@ -934,6 +984,7 @@ function render() {
     ['보유 자금', `${money(S.money)}원`],
     ['투자 / 훈련소', `${money(S.invest || 0)}원 / ${S.facility || 0}단계`],
     ['명성', Math.round(S.reputation)],
+    ['주전 경쟁자', `${S.rival.name} (OVR ${Math.floor(S.rival.ovr)})`],
     ['상태', S.injury > 0 ? `🚑 부상 (${S.injury}주)` : S.retired ? '은퇴' : '정상'],
     ['선발 가능성', S.retired ? '-' : `${Math.round(selectionChance() * 100)}%`],
   ].map(([k, v]) => `<li><span class="muted">${k}</span><b>${v}</b></li>`).join('');
@@ -982,10 +1033,10 @@ function render() {
   renderCareer();
 }
 
-function setBar(barSel, txtSel, v, blue) {
+function setBar(barSel, txtSel, v, blue, purple) {
   const el = $(barSel);
   el.style.width = `${v}%`;
-  el.className = blue ? 'blue' : v < 30 ? 'bad' : v < 55 ? 'warn' : '';
+  el.className = purple ? 'purple' : blue ? 'blue' : v < 30 ? 'bad' : v < 55 ? 'warn' : '';
   $(txtSel).textContent = Math.round(v);
 }
 
@@ -1053,7 +1104,7 @@ function bindSelect(gridSel, attr, setter) {
 bindSelect('#pos-grid', 'pos', (v) => (selPos = v));
 bindSelect('#style-grid', 'style', (v) => (selStyle = v));
 
-let curRoll = rollProspect();
+let curRoll = null;   // 초기화는 club.js 마지막에서
 let rerolls = 3;
 function renderProspect() {
   const pr = buildProspect(curRoll, selPos, selStyle);
@@ -1061,6 +1112,7 @@ function renderProspect() {
   $('#prospect').innerHTML = `
     <div class="row"><span>잠재력 <span class="grade g-${g}">${g}</span> <small class="muted">(${pr.potential})</small></span>
     <span>시작 OVR <b>${ovr(pr.stats, selPos)}</b></span></div>
+    <div class="traits">${traitChips(pr.traits)}</div>
     <ul>${STATS.map((s) => `<li class="${s.key === pr.special ? 'sp' : ''}"><span>${s.name}${s.key === pr.special ? ' ★' : ''}</span><b>${pr.stats[s.key]}</b></li>`).join('')}</ul>`;
   $('#btn-reroll').textContent = `🎲 다시 뽑기 (남은 ${rerolls}회)`;
   $('#btn-reroll').disabled = rerolls <= 0;
@@ -1068,7 +1120,6 @@ function renderProspect() {
 $('#btn-reroll').addEventListener('click', () => { if (rerolls > 0) { rerolls--; curRoll = rollProspect(); renderProspect(); } });
 $('#pos-grid').addEventListener('click', () => setTimeout(renderProspect));
 $('#style-grid').addEventListener('click', () => setTimeout(renderProspect));
-renderProspect();
 
 $('#btn-start').addEventListener('click', () => {
   const name = $('#in-name').value.trim() || '무명 유망주';

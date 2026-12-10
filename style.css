@@ -229,3 +229,25 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .scoreboard .tname { font-size: .82rem; }
   .live-actions button { font-size: .82rem; }
 }
+
+/* ---------- 특성 / 신뢰도 / 결정적 순간 ---------- */
+.traits { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; margin: 6px 0; }
+.prospect .traits { justify-content: flex-start; margin: 0 0 8px; }
+.trait { font-size: .74rem; background: #1d2f24; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+.bar i.purple { background: #b57bff; }
+.bar-row { grid-template-columns: 58px 1fr 34px; }
+.choice { background: #1a1405; border: 2px solid var(--gold); border-radius: 12px; padding: 10px; animation: pop .3s ease-out; }
+.choice .q { font-weight: 800; font-size: 1.05rem; margin-bottom: 8px; color: var(--gold); text-align: center; }
+.choice .opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.choice button { background: #0d1611; color: var(--text); border: 1px solid var(--gold); border-radius: 10px; padding: 10px 6px; font-weight: 700; }
+.choice button small { display: block; font-weight: 400; color: var(--muted); margin-top: 3px; }
+.choice button:active { transform: scale(.97); }
+.choice .timer { height: 4px; background: var(--gold); border-radius: 2px; margin-top: 8px; animation: shrink 8s linear forwards; }
+@keyframes shrink { from { width: 100%; } to { width: 0; } }
+.pitch.slow .dot, .pitch.slow .ball { transition-duration: .8s; }
+@media (max-width: 820px) { .choice .opts { grid-template-columns: 1fr; } }
+
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
+.confetti span { position: absolute; top: -40px; animation: fall 2.6s ease-in forwards; }
+@keyframes fall { to { transform: translateY(110vh) rotate(540deg); } }
+@media (max-width: 820px) { .toasts { top: auto; bottom: 120px; } }

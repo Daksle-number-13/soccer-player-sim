@@ -99,9 +99,21 @@ function playLive(m) {
       if (mine && navigator.vibrate) navigator.vibrate([80, 40, 120]);
     };
 
+    const choiceBox = $('#lv-choice');
+    choiceBox.classList.add('hidden');
+    const applyRes = (res) => {
+      if (!res) return;
+      const myHome = m.meTeam === 'home';
+      if (res.gf) { if (myHome) hs++; else as++; }
+      if (res.ga) { if (myHome) as++; else hs++; }
+      $('#lv-score').textContent = `${hs} : ${as}`;
+      if (m.footer) m.footer = m.footer; // applyMoment가 평점 갱신
+    };
     const finish = () => {
       if (done) return;
       done = true; clearTimeout(timer);
+      choiceBox.classList.add('hidden');
+      if (m.moment && !m.moment.done) { const r = applyMoment(m, null); applyRes(r); if (r) feed(r.text, r.ok ? 'gold' : 'bad'); }
       // 남은 이벤트 즉시 반영
       ev.filter((e) => e.min > min && e.type === 'goal').forEach((e) => { if (e.team === 'home') hs++; else as++; });
       min = 90;
@@ -125,6 +137,39 @@ function playLive(m) {
       $('#lv-min').textContent = `${min}'`;
       $('#lv-prog').style.width = `${(min / 90) * 100}%`;
       if (min === 45) feed('— 전반 종료 —', 'muted');
+      // 결정적 순간: 경기를 멈추고 선택
+      if (m.moment && !m.moment.done && min === m.moment.min) {
+        const mo = m.moment;
+        const def = MOMENTS[mo.type];
+        const myDir = m.meTeam === 'home' ? 1 : -1;
+        const attack = !['def', 'pksave'].includes(def.choices[0].kind);
+        bx = 50 + (attack ? myDir : -myDir) * 36; by = rnd(35, 65);
+        place();
+        pitch.classList.add('slow');
+        choiceBox.innerHTML = `<div class="q">${min}' ${def.q}</div><div class="opts">${def.choices.map((c, i) => `<button data-i="${i}">${c.label}<small>성공률 약 ${Math.round(choiceProb(c) * 100)}%</small></button>`).join('')}</div><div class="timer"></div>`;
+        choiceBox.classList.remove('hidden');
+        if (navigator.vibrate) navigator.vibrate(60);
+        let auto = null;
+        const choose = (i) => {
+          clearTimeout(auto);
+          choiceBox.classList.add('hidden');
+          pitch.classList.remove('slow');
+          const r = applyMoment(m, i);
+          if (!r) return;
+          const myDir2 = m.meTeam === 'home' ? 1 : -1;
+          if (r.gf) { bx = myDir2 > 0 ? 97 : 3; by = 50; flash(r.mine ? 'GOAL!! ⭐' : 'GOAL!', true); }
+          else if (r.ga) { bx = myDir2 > 0 ? 3 : 97; by = 50; flash('실점…', false); }
+          else if (r.ok && !attack) flash('SAVE!', true);
+          place();
+          applyRes(r);
+          feed(r.text, r.ok ? 'gold' : 'bad');
+          if (done) return;
+          timer = setTimeout(tick, 1300 / LIVE.speed);
+        };
+        choiceBox.querySelectorAll('button').forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
+        auto = setTimeout(() => choose(null), 8000);
+        return;
+      }
       const next = ev.find((e) => e.min >= min);
       const now = ev.filter((e) => e.min === min);
       if (now.length) {
@@ -174,4 +219,23 @@ function toast(text, cls = '') {
   box.appendChild(t);
   setTimeout(() => t.classList.add('out'), 2200);
   setTimeout(() => t.remove(), 2700);
+}
+
+/* ---------------- 축하 연출 ---------------- */
+function confetti(icon = '🎉') {
+  if (typeof FAST !== 'undefined' && FAST) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  const set = [icon, '🎉', '✨', '⚽', icon];
+  for (let i = 0; i < 36; i++) {
+    const e = document.createElement('span');
+    e.textContent = pick(set);
+    e.style.left = `${rnd(0, 100)}%`;
+    e.style.animationDelay = `${rnd(0, 0.8)}s`;
+    e.style.fontSize = `${rnd(18, 34)}px`;
+    box.appendChild(e);
+  }
+  document.body.appendChild(box);
+  if (navigator.vibrate) navigator.vibrate([100, 50, 100, 50, 200]);
+  setTimeout(() => box.remove(), 3600);
 }
